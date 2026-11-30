@@ -19,6 +19,7 @@ RUN pip install --no-cache-dir -U 'pip>=26.2.2' && \
 # Copy only the application source files needed
 COPY app.py .
 COPY fileutils.py .
+COPY sentry_setup.py .
 COPY worker.py .
 COPY hypercorn.toml .
 COPY start.sh .
@@ -51,6 +52,7 @@ COPY --from=builder /install /usr/local
 # Copy application code
 COPY --from=builder /app/app.py .
 COPY --from=builder /app/fileutils.py .
+COPY --from=builder /app/sentry_setup.py .
 COPY --from=builder /app/worker.py .
 COPY --from=builder /app/hypercorn.toml .
 COPY --from=builder /app/start.sh .

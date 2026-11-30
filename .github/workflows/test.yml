@@ -31,8 +31,7 @@ jobs:
           python-version: '3.13'
 
       - name: Install test dependencies
-        # jobs.job import-time deps only; the full stack runs in the E2E job
-        run: pip install pytest ffmpeg-python firebase-admin requests requests-toolbelt rq
+        run: pip install pytest -r requirements.txt
 
       - name: Run tests
         run: pytest

@@ -47,6 +47,9 @@ services:
       - HYPERCORN_BIND=0.0.0.0:5000
       - PYTHONUNBUFFERED=1
       - UMBREL_SERVER_URL=http://umbrel:3029
+      # Discard port: Sentry init runs, nothing is ever sent
+      - SENTRY_DSN=http://e2e@127.0.0.1:9/1
+      - SENTRY_RQ_DSN=http://e2e@127.0.0.1:9/1
     ports:
       - "6969:5000"
     volumes:

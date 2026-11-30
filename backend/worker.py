@@ -1,12 +1,11 @@
 import os
 import sys
 import logging
-import sentry_sdk
 from sentry_sdk.integrations.rq import RqIntegration
 from redis import Redis
 from rq import Worker, Queue
 
-from fileutils import scrub_event
+from sentry_setup import init_sentry
 
 logging.basicConfig(
     level=logging.DEBUG if os.environ.get('IS_DEV', 'false').lower() == 'true' else logging.INFO,
@@ -15,23 +14,7 @@ logging.basicConfig(
 
 dsn = os.environ.get("SENTRY_RQ_DSN", "").strip()
 if dsn:
-    sample_rate = os.environ.get("SENTRY_TRACES_SAMPLE_RATE", "").strip()
-    try:
-        traces_sample_rate = float(sample_rate) if sample_rate else 1.0
-    except ValueError:
-        logging.warning(
-            "Invalid SENTRY_TRACES_SAMPLE_RATE value %r; falling back to 1.0",
-            sample_rate,
-        )
-        traces_sample_rate = 1.0
-    sentry_sdk.init(
-        dsn=dsn,
-        environment=os.environ.get("SENTRY_ENVIRONMENT"),
-        integrations=[RqIntegration()],
-        send_default_pii=True,
-        before_send=scrub_event,
-        traces_sample_rate=traces_sample_rate,
-    )
+    init_sentry(dsn, RqIntegration())
 
 if __name__ == "__main__":
     queues = sys.argv[1:] or ["default"]

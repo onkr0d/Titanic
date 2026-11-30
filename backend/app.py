@@ -8,7 +8,6 @@ from functools import wraps
 import firebase_admin
 import jwt
 import requests
-import sentry_sdk
 from firebase_admin import app_check, auth, credentials
 from hypercorn.asyncio import serve
 from hypercorn.config import Config
@@ -29,6 +28,7 @@ from jobs.shareable import (
     SHAREABLE_MIN_VIDEO_KBPS,
     SHAREABLE_SIZE_MARGIN,
 )
+from sentry_setup import init_sentry
 
 IS_DEV = os.environ.get("IS_DEV", "false").lower() == "true"
 # Disabling authentication is deliberately its OWN flag, not a side effect of
@@ -49,29 +49,9 @@ app = Quart(__name__)
 origins = ["https://titanic.ivan.boston"]
 
 
-def _sentry_traces_sample_rate() -> float:
-    sample_rate = os.environ.get("SENTRY_TRACES_SAMPLE_RATE", "").strip()
-    if not sample_rate:
-        return 1.0
-    try:
-        return float(sample_rate)
-    except ValueError:
-        logger.warning(
-            "Invalid SENTRY_TRACES_SAMPLE_RATE=%s; defaulting to 1.0", sample_rate
-        )
-        return 1.0
-
-
 _sentry_dsn = os.environ.get("SENTRY_DSN", "").strip()
 if _sentry_dsn:
-    sentry_sdk.init(
-        dsn=_sentry_dsn,
-        environment=os.environ.get("SENTRY_ENVIRONMENT"),
-        integrations=[QuartIntegration()],
-        send_default_pii=True,
-        before_send=scrub_event,
-        traces_sample_rate=_sentry_traces_sample_rate(),
-    )
+    init_sentry(_sentry_dsn, QuartIntegration())
 
 logger.info(f"IS_DEV: {IS_DEV}")
 

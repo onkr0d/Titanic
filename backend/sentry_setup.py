@@ -2,6 +2,7 @@ import logging
 import os
 
 import sentry_sdk
+from sentry_sdk.integrations.logging import LoggingIntegration
 
 from fileutils import scrub_event
 
@@ -25,9 +26,19 @@ def init_sentry(dsn, integration, **overrides):
     options = {
         "dsn": dsn,
         "environment": os.environ.get("SENTRY_ENVIRONMENT"),
-        "integrations": [integration],
-        "send_default_pii": True,
+        "integrations": [
+            integration,
+            # level=None keeps INFO logs out of Sentry; errors still become events
+            LoggingIntegration(level=None, event_level=logging.ERROR),
+        ],
+        "data_collection": {
+            "stack_frame_variables": {"mode": "denylist"},
+            # Redis command text carries RQ job meta
+            "database_query_data": False,
+        },
         "before_send": scrub_event,
+        # Streamed spans bypass before_send
+        "before_send_span": scrub_event,
         "traces_sample_rate": traces_sample_rate(),
     }
     sentry_sdk.init(**{**options, **overrides})

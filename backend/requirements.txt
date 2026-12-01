@@ -48,7 +48,7 @@ sentry-sdk[quart]==3.0.1
 redis==8.2.0
 requests==2.34.2
 requests-toolbelt==1.0.0
-rq==3.0.0
+rq==3.0.1
 rsa==4.9.1
 service-identity==26.1.0
 uritemplate==4.2.0

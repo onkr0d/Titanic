@@ -5,6 +5,7 @@ use axum::{
     response::IntoResponse,
 };
 use path_clean::PathClean;
+use sentry::types::Dsn;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -79,7 +80,15 @@ pub fn init_sentry(settings: &Settings) -> Option<sentry::ClientInitGuard> {
         .map(String::from)
         .or_else(|| std::env::var("SENTRY_DSN").ok().filter(|s| !s.is_empty()));
 
-    let dsn = dsn?;
+    // sentry::init panics on an invalid DSN.
+    let dsn = match dsn?.trim().parse::<Dsn>() {
+        Ok(dsn) => dsn,
+        Err(e) => {
+            // Runs before tracing is set up, so warn! would be lost.
+            eprintln!("Invalid Sentry DSN ({e}); starting without Sentry");
+            return None;
+        }
+    };
 
     let environment = settings
         .sentry_environment
@@ -190,6 +199,15 @@ pub async fn put_settings(
         }
     }
 
+    if let Some(dsn) = payload.sentry_dsn.as_deref().filter(|s| !s.is_empty())
+        && let Err(e) = dsn.trim().parse::<Dsn>()
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": format!("sentry_dsn is not valid: {e}") })),
+        ));
+    }
+
     let path = Settings::file_path(&state.data_dir);
 
     payload.save(&path).map_err(|e| {
@@ -251,6 +269,17 @@ mod tests {
             ..Default::default()
         };
         assert!(init_sentry(&settings).is_some());
+    }
+
+    #[test]
+    fn init_sentry_tolerates_invalid_dsn() {
+        for dsn in ["not a dsn", "https://o0.ingest.sentry.io/0", "   "] {
+            let settings = Settings {
+                sentry_dsn: Some(dsn.into()),
+                ..Default::default()
+            };
+            assert!(init_sentry(&settings).is_none(), "{dsn:?}");
+        }
     }
 
     #[test]

@@ -184,6 +184,17 @@ async fn put_settings_invalid_rate_returns_400() {
 }
 
 #[tokio::test]
+async fn put_settings_invalid_dsn_is_rejected_and_not_saved() {
+    let (app, tmp) = test_app();
+    let body = Body::from(r#"{"sentry_dsn":"not a dsn"}"#);
+
+    let status = status_of(app, Method::PUT, "/api/settings", body).await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(!tmp.path().join("data/settings.json").exists());
+}
+
+#[tokio::test]
 async fn get_folders_returns_json() {
     let (app, _tmp) = test_app();
 

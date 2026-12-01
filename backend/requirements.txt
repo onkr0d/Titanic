@@ -44,7 +44,7 @@ pyOpenSSL==26.4.0
 pyparsing==3.3.3
 Quart==0.23.1
 quart-cors==0.8.0
-sentry-sdk[quart,rq]==2.74.0
+sentry-sdk[quart]==3.0.1
 redis==8.2.0
 requests==2.34.2
 requests-toolbelt==1.0.0

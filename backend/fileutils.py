@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 import unicodedata
 
 logger = logging.getLogger(__name__)
@@ -22,23 +23,35 @@ _SENSITIVE_KEYS = frozenset(
     }
 )
 _REDACTED = "[redacted]"
+_SECRET_TEXT = re.compile(
+    r"((?:^|[?&])(?:key|token|id_token|refresh_token)=|\bbearer\s+)[^&\s'\"]+", re.IGNORECASE
+)
+
+
+def _is_sensitive(key):
+    if not isinstance(key, str):
+        return False
+    # Span attributes are dotted: http.request.header.authorization
+    return key.lower().rsplit(".", 1)[-1] in _SENSITIVE_KEYS
 
 
 def _scrub(value):
     if isinstance(value, dict):
         return {
-            k: (_REDACTED if isinstance(k, str) and k.lower() in _SENSITIVE_KEYS else _scrub(v))
+            k: (_REDACTED if _is_sensitive(k) else _scrub(v))
             for k, v in value.items()
         }
     if isinstance(value, (list, tuple)):
         return type(value)(_scrub(v) for v in value)
+    if isinstance(value, str):
+        return _SECRET_TEXT.sub(lambda m: m.group(1) + _REDACTED, value)
     return value
 
 
 def scrub_event(event, _hint=None):
-    """Sentry `before_send` hook: redact sensitive values before events are sent.
+    """Sentry `before_send` / `before_send_span` hook: redact sensitive values before events are sent.
 
-    Walks the whole event tree and blanks any value under a sensitive key. Never
+    Walks the whole event tree and blanks any value under a sensitive key or in a URL/bearer string. Never
     raises — a throwing before_send would silently drop the event, so on any error
     we return the event unchanged rather than lose observability.
     """

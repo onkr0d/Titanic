@@ -19,8 +19,8 @@ google-cloud-storage==3.17.2
 google-crc32c==1.9.0
 google-resumable-media==2.11.0
 googleapis-common-protos==1.76.0
-grpcio==1.85.4
-grpcio-status==1.85.4
+grpcio==1.86.0
+grpcio-status==1.86.0
 h11==0.16.0
 h2==4.4.1
 hpack==4.2.0
@@ -44,11 +44,11 @@ pyOpenSSL==26.4.0
 pyparsing==3.3.3
 Quart==0.23.1
 quart-cors==0.8.0
-sentry-sdk[quart]==3.0.1
+sentry-sdk[quart]==3.0.2
 redis==8.2.0
 requests==2.34.2
 requests-toolbelt==1.0.0
-rq==3.0.0
+rq==3.0.1
 rsa==4.9.1
 service-identity==26.1.0
 uritemplate==4.2.0

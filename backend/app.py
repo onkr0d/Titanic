@@ -426,7 +426,9 @@ def _enqueue_processing(
 
     ffmpeg_job = ffmpeg_queue.enqueue(
         compress_video,
-        args=[filepath, target_size_mb, keep_full_quality],
+        # The uid only, for the metrics record; job_meta (and its refresh token)
+        # stays on the Umbrel job.
+        args=[filepath, target_size_mb, keep_full_quality, job_meta.get("user_uid")],
         result_ttl=86400,
     )
     try:

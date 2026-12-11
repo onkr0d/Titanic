@@ -123,6 +123,37 @@ def test_the_metrics_probe_cannot_hang_a_transcode(monkeypatch):
     assert seen["timeout"] == job._PROBE_TIMEOUT_SECONDS
 
 
+# ── who uploaded it ──────────────────────────────────────────────────
+
+
+def test_the_record_names_the_uploader(pipeline, writes):
+    # The transcode job carries no RQ meta (that holds the refresh token and goes
+    # on the Umbrel job only), so the uid has to travel as an argument. Drop that
+    # hop and every record is anonymous while nothing fails.
+    job.compress_video(pipeline[0], uploader_uid="uid-a")
+    assert document(writes)["uploader_uid"] == "uid-a"
+
+
+def test_the_upload_route_hands_the_uid_to_the_transcode_job(monkeypatch):
+    # The hop the test above can't see: app.py building the job's args.
+    monkeypatch.setenv("IS_DEV", "true")  # else importing app demands credentials CI lacks
+    import app
+
+    seen = []
+    monkeypatch.setattr(app.ffmpeg_queue, "enqueue", lambda f, args, **kw: seen.append(args))
+    monkeypatch.setattr(app.umbrel_queue, "enqueue", lambda *a, **kw: None)
+    app._enqueue_processing("clip.mp4", {"user_uid": "uid-a"}, should_compress=True)
+    assert seen[0][-1] == "uid-a"
+
+
+def test_jobs_queued_before_the_uploader_field_still_run(pipeline, writes):
+    # Jobs already in Redis at deploy were enqueued with three args. If the new
+    # parameter were required, each would raise TypeError and drop that upload.
+    input_file, output_file, _ = pipeline
+    assert job.compress_video(input_file, None, True) == [output_file]
+    assert document(writes)["uploader_uid"] is None
+
+
 # ── the ratio must not be quietly wrong ──────────────────────────────
 
 

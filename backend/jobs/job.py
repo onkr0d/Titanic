@@ -513,14 +513,22 @@ def compress_video(
     input_file: str,
     target_size_mb: float | None = None,
     keep_full_quality: bool = True,
+    uploader_uid: str | None = None,
 ) -> list[str]:
     """Run the transcode pipeline, recording metrics around it best-effort.
 
     Split from `_compress_video` purely so every exit — including the two raise
     paths inside — is recorded in one place instead of at each return.
+
+    `uploader_uid` arrives as an argument because this job has no RQ meta: the
+    meta carries a refresh token and rides only on the Umbrel job. It defaults
+    to None so jobs already queued when this deploys still run.
     """
     rec = metrics.JobRecord(
-        input_file, probe=_probe_quietly(input_file), target_size_mb=target_size_mb
+        input_file,
+        probe=_probe_quietly(input_file),
+        target_size_mb=target_size_mb,
+        uploader_uid=uploader_uid,
     )
     try:
         return _compress_video(input_file, target_size_mb, keep_full_quality, rec)

@@ -509,6 +509,15 @@ def _probe_quietly(input_file: str) -> dict:
         return {}
 
 
+def _uploader_email() -> str | None:
+    """The uploader, from this job's RQ meta.
+
+    None outside a worker, and for jobs queued before the meta existed.
+    """
+    current = rq.get_current_job()
+    return current.meta.get("uploader_email") if current else None
+
+
 def compress_video(
     input_file: str,
     target_size_mb: float | None = None,
@@ -520,7 +529,10 @@ def compress_video(
     paths inside — is recorded in one place instead of at each return.
     """
     rec = metrics.JobRecord(
-        input_file, probe=_probe_quietly(input_file), target_size_mb=target_size_mb
+        input_file,
+        probe=_probe_quietly(input_file),
+        target_size_mb=target_size_mb,
+        uploader_email=_uploader_email(),
     )
     try:
         return _compress_video(input_file, target_size_mb, keep_full_quality, rec)

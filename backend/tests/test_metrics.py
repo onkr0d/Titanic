@@ -3,10 +3,14 @@
 Tests breaking an upload, and publishing a wrong ratio.
 """
 
+import asyncio
+import io
 import logging
 import os
+from types import SimpleNamespace
 
 import pytest
+from werkzeug.datastructures import FileStorage
 
 import jobs.job as job
 import jobs.metrics as metrics
@@ -121,6 +125,33 @@ def test_the_metrics_probe_cannot_hang_a_transcode(monkeypatch):
 
     assert job._probe_quietly("clip.mp4") == {}
     assert seen["timeout"] == job._PROBE_TIMEOUT_SECONDS
+
+
+# ── who uploaded it ──────────────────────────────────────────────────
+
+
+def test_the_record_names_the_uploader(pipeline, writes, monkeypatch, tmp_path):
+    # Upload route -> RQ meta -> Firestore record. Drop any hop and every record
+    # is anonymous while nothing fails.
+    monkeypatch.setenv("IS_DEV", "true")  # else importing app demands credentials CI lacks
+    import app
+
+    queued = {}
+    monkeypatch.setattr(app, "DEV_AUTH_BYPASS", True)  # signs in as dev@example.com
+    monkeypatch.setattr(app, "_mint_refresh_token", lambda user: "token")
+    monkeypatch.setattr(app, "UNCOMPRESSED_FOLDER", str(tmp_path))
+    monkeypatch.setattr(app, "_claim_upload_path", lambda file: pipeline[0])
+    monkeypatch.setattr(app.ffmpeg_queue, "enqueue", lambda f, **kw: queued.update(kw))
+    monkeypatch.setattr(app.umbrel_queue, "enqueue", lambda *a, **kw: None)
+    clip = FileStorage(io.BytesIO(b"clip"), "clip.mp4")
+    response = asyncio.run(app.app.test_client().post("/api/upload", files={"file": clip}))
+    assert response.status_code == 200
+
+    monkeypatch.setattr(job.rq, "get_current_job", lambda: SimpleNamespace(meta=queued["meta"]))
+    job.compress_video(*queued["args"])
+    assert document(writes)["uploader_email"] == "dev@example.com"
+    # RQ logs a job's arguments and Sentry copies them, so it must not travel there.
+    assert "dev@example.com" not in str(queued["args"])
 
 
 # ── the ratio must not be quietly wrong ──────────────────────────────

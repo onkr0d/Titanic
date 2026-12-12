@@ -3,10 +3,14 @@
 Tests breaking an upload, and publishing a wrong ratio.
 """
 
+import asyncio
+import io
 import logging
 import os
+from types import SimpleNamespace
 
 import pytest
+from werkzeug.datastructures import FileStorage
 
 import jobs.job as job
 import jobs.metrics as metrics
@@ -126,32 +130,28 @@ def test_the_metrics_probe_cannot_hang_a_transcode(monkeypatch):
 # ── who uploaded it ──────────────────────────────────────────────────
 
 
-def test_the_record_names_the_uploader(pipeline, writes):
-    # The transcode job carries no RQ meta (that holds the refresh token and goes
-    # on the Umbrel job only), so the uid has to travel as an argument. Drop that
-    # hop and every record is anonymous while nothing fails.
-    job.compress_video(pipeline[0], uploader_uid="uid-a")
-    assert document(writes)["uploader_uid"] == "uid-a"
-
-
-def test_the_upload_route_hands_the_uid_to_the_transcode_job(monkeypatch):
-    # The hop the test above can't see: app.py building the job's args.
+def test_the_record_names_the_uploader(pipeline, writes, monkeypatch, tmp_path):
+    # Upload route -> RQ meta -> Firestore record. Drop any hop and every record
+    # is anonymous while nothing fails.
     monkeypatch.setenv("IS_DEV", "true")  # else importing app demands credentials CI lacks
     import app
 
-    seen = []
-    monkeypatch.setattr(app.ffmpeg_queue, "enqueue", lambda f, args, **kw: seen.append(args))
+    queued = {}
+    monkeypatch.setattr(app, "DEV_AUTH_BYPASS", True)  # signs in as dev@example.com
+    monkeypatch.setattr(app, "_mint_refresh_token", lambda user: "token")
+    monkeypatch.setattr(app, "UNCOMPRESSED_FOLDER", str(tmp_path))
+    monkeypatch.setattr(app, "_claim_upload_path", lambda file: pipeline[0])
+    monkeypatch.setattr(app.ffmpeg_queue, "enqueue", lambda f, **kw: queued.update(kw))
     monkeypatch.setattr(app.umbrel_queue, "enqueue", lambda *a, **kw: None)
-    app._enqueue_processing("clip.mp4", {"user_uid": "uid-a"}, should_compress=True)
-    assert seen[0][-1] == "uid-a"
+    clip = FileStorage(io.BytesIO(b"clip"), "clip.mp4")
+    response = asyncio.run(app.app.test_client().post("/api/upload", files={"file": clip}))
+    assert response.status_code == 200
 
-
-def test_jobs_queued_before_the_uploader_field_still_run(pipeline, writes):
-    # Jobs already in Redis at deploy were enqueued with three args. If the new
-    # parameter were required, each would raise TypeError and drop that upload.
-    input_file, output_file, _ = pipeline
-    assert job.compress_video(input_file, None, True) == [output_file]
-    assert document(writes)["uploader_uid"] is None
+    monkeypatch.setattr(job.rq, "get_current_job", lambda: SimpleNamespace(meta=queued["meta"]))
+    job.compress_video(*queued["args"])
+    assert document(writes)["uploader_email"] == "dev@example.com"
+    # RQ logs a job's arguments and Sentry copies them, so it must not travel there.
+    assert "dev@example.com" not in str(queued["args"])
 
 
 # ── the ratio must not be quietly wrong ──────────────────────────────

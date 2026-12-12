@@ -407,7 +407,12 @@ def _mint_refresh_token(user):
 
 
 def _enqueue_processing(
-    filepath, job_meta, should_compress, target_size_mb=None, keep_full_quality=True
+    filepath,
+    job_meta,
+    should_compress,
+    target_size_mb=None,
+    keep_full_quality=True,
+    uploader_email=None,
 ):
     """Enqueue the upload-to-Umbrel job, optionally behind an ffmpeg compress job.
 
@@ -426,9 +431,10 @@ def _enqueue_processing(
 
     ffmpeg_job = ffmpeg_queue.enqueue(
         compress_video,
-        # The uid only, for the metrics record; job_meta (and its refresh token)
-        # stays on the Umbrel job.
-        args=[filepath, target_size_mb, keep_full_quality, job_meta.get("user_uid")],
+        args=[filepath, target_size_mb, keep_full_quality],
+        # Meta, not an argument: RQ logs a job's arguments and Sentry copies them.
+        # Not job_meta, whose refresh token stays on the Umbrel job.
+        meta={"uploader_email": uploader_email},
         result_ttl=86400,
     )
     try:
@@ -527,7 +533,12 @@ async def upload_video():
         # Commit point: rename the .part into place, then enqueue the job pair.
         filepath = _claim_upload_path(file)
         _enqueue_processing(
-            filepath, job_meta, should_compress, target_size_mb, keep_full_quality
+            filepath,
+            job_meta,
+            should_compress,
+            target_size_mb,
+            keep_full_quality,
+            uploader_email=request.user.get("email"),
         )
 
         # Job successfully enqueued — handler owns the file no longer; don't clean up.

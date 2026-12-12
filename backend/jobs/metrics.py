@@ -164,21 +164,19 @@ class JobRecord:
     original before it finishes.
     """
 
-    def __init__(self, input_file: str, probe=None, target_size_mb=None, uploader_uid=None):
+    def __init__(self, input_file: str, probe=None, target_size_mb=None, uploader_email=None):
         self.doc_id = _doc_id(input_file)
         self.source_codec = None
         self._fields = {}
-        self._capture_source(input_file, probe, target_size_mb, uploader_uid)
+        self._capture_source(input_file, probe, target_size_mb, uploader_email)
 
     @_never_raises
-    def _capture_source(self, input_file, probe, target_size_mb, uploader_uid):
+    def _capture_source(self, input_file, probe, target_size_mb, uploader_email):
         self._fields = {
             "created_at": datetime.now(UTC),
             "source_bytes": _size_or_none(input_file),
             "target_size_mb": target_size_mb,
-            # The Firebase Auth uid, never the email: opaque here, and resolved
-            # to a person only by someone with access to the Auth user list.
-            "uploader_uid": uploader_uid,
+            "uploader_email": uploader_email,
         }
         # Recorded generously: unlike the ratio, these cost one probe and are
         # unrecoverable after the pipeline deletes the original.
@@ -231,8 +229,7 @@ class JobRecord:
     def fail(self, exc):
         # Class name only. Exception messages embed the upload path, and so the
         # user's filename — CalledProcessError stringifies the whole argv. Sentry
-        # holds the detail; this keeps filenames out of the collection (the
-        # uploader's opaque uid is the one identifier it records, on purpose).
+        # holds the detail; this keeps filenames out of the collection.
         self._write({"status": STATUS_FAILED, "failure_reason": type(exc).__name__})
 
 

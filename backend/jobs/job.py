@@ -716,7 +716,7 @@ def retry_with_exponential_backoff(
                         should_retry = True
 
                     if attempt == max_retries or not should_retry:
-                        logger.error(
+                        logger.warning(
                             f"Final attempt failed after {max_retries} retries: {str(e)}"
                         )
                         raise e
@@ -845,7 +845,7 @@ def _send_video_to_umbrel(compressed_file, job):
 
         # Increase timeout significantly for large files
         # For a 5GB file at 10MB/s, we need ~500 seconds, so use 1 hour to be safe
-        timeout = 3600  # 1 hour timeout
+        timeout = (10, 3600)  # connect, read
         logger.debug(f"Using timeout of {timeout} seconds for upload")
 
         response = requests.post(
@@ -864,10 +864,11 @@ def _send_video_to_umbrel(compressed_file, job):
             logger.debug("Upload file handle closed")
 
 
-def upload_video_to_umbrel(input_file=None):
-    job = rq.get_current_job()
+def _files_to_upload(job, input_file):
+    # A retry can outlive the ffmpeg job's result, so the first run saves the list.
+    if "pending_files" in job.meta:
+        return job.meta["pending_files"]
 
-    # Try to get file from dependency job first, otherwise use the input parameter
     result = None
     try:
         if job.dependency:
@@ -891,22 +892,33 @@ def upload_video_to_umbrel(input_file=None):
     # full-quality copy is first so it lands even if the shareable one later fails.
     # A bare str is back-compat: the input_file fallback above, or results from
     # jobs enqueued before the list return shape.
-    files = [result] if isinstance(result, str) else result
+    files = [result] if isinstance(result, str) else list(result)
+    job.meta["pending_files"] = files
+    job.save_meta()
+    return files
 
-    for f in files:
-        if not os.path.exists(f):
-            logger.error(f"File not found: {f}")
-            raise FileNotFoundError(f"File not found: {f}")
+
+def upload_video_to_umbrel(input_file=None):
+    """Deliver the job's files, deleting each local copy only once Umbrel has it.
+
+    A failure raises so RQ reschedules the job (see UPLOAD_RETRY in app.py).
+    """
+    job = rq.get_current_job()
+    files = _files_to_upload(job, input_file)
 
     try:
-        for f in files:
+        for f in list(files):
+            if not os.path.exists(f):
+                raise FileNotFoundError(f"File not found: {f}")
             logger.debug(f"Starting upload to Umbrel for file: {f}")
             _send_video_to_umbrel(f, job)
-    finally:
-        # Always drop the local artifacts once we're done with them: delivered on
-        # success, abandoned on permanently-failed retries. Either way, leaving them
-        # behind leaks disk in videos/compressed and eventually triggers ENOSPC on
-        # the next upload. The finally runs after all retries are exhausted, not
-        # between them, so a retry never deletes a file it's about to re-send.
-        for f in files:
+            # Saved before the delete, so a crash in between can't fail the retry.
+            files.remove(f)
+            job.save_meta()
             remove_quietly(f)
+    except Exception as e:
+        logger.warning(
+            f"Upload to Umbrel failed, keeping {files}, "
+            f"{job.retries_left or 0} retries left: {e}"
+        )
+        raise

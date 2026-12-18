@@ -1,4 +1,5 @@
 import asyncio
+import glob
 import logging
 import os
 import shutil
@@ -16,7 +17,7 @@ from quart.formparser import FormDataParser
 from quart.wrappers import Request
 from quart_cors import cors
 from redis import Redis
-from rq import Queue
+from rq import Queue, Retry
 from sentry_sdk.integrations.quart import QuartIntegration
 from werkzeug.exceptions import RequestTimeout
 
@@ -214,6 +215,12 @@ ffmpeg_queue = Queue(
 )  # 24 hours, probably really bad :(
 umbrel_queue = Queue("umbrel", connection=_redis, default_timeout=7200)  # 2 hours
 
+# Backs off to every 2 hours, for about 3 days in total.
+_UPLOAD_RETRY_INTERVALS = [60, 300, 900, 1800, 3600] + [7200] * 35
+UPLOAD_RETRY = Retry(
+    max=len(_UPLOAD_RETRY_INTERVALS), interval=_UPLOAD_RETRY_INTERVALS
+)
+
 
 # TODO: set Firebase hosting IP to be static, so I can whitelist it in the backend??? 🤔
 def verify_firebase_token(f):
@@ -322,6 +329,16 @@ def _ensure_disk_space(content_length):
         )
 
 
+def _awaiting_delivery(filename):
+    """Whether processing `filename` would overwrite an undelivered output."""
+    folder = app.config["COMPRESSED_FOLDER"]
+    stem, ext = os.path.splitext(filename)
+    shareable = f"{glob.escape(stem)}_*MB{glob.escape(ext)}"
+    return os.path.exists(os.path.join(folder, filename)) or bool(
+        glob.glob(shareable, root_dir=folder)
+    )
+
+
 def _claim_upload_path(file):
     """Validate the uploaded file and move its streamed .part into a final path.
 
@@ -359,12 +376,17 @@ def _claim_upload_path(file):
             # (NamedTemporaryFile default 0o600), so the placeholder mode is moot.
             fd = os.open(candidate, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             os.close(fd)
-            break
+            # Checked after the claim: compress_video writes its output before
+            # freeing the input name, so this order can't miss one.
+            if not _awaiting_delivery(os.path.basename(candidate)):
+                break
+            os.remove(candidate)
         except FileExistsError:
-            counter += 1
-            candidate = os.path.join(target_dir, f"{base}_{counter}{ext}")
-            if not is_safe_path(candidate):
-                raise UploadError(400, "Invalid file path")
+            pass
+        counter += 1
+        candidate = os.path.join(target_dir, f"{base}_{counter}{ext}")
+        if not is_safe_path(candidate):
+            raise UploadError(400, "Invalid file path")
 
     filepath = candidate
     g._upload_final_path = filepath
@@ -426,7 +448,9 @@ def _enqueue_processing(
     """
     if not should_compress:
         # If compression is disabled, just upload the original file
-        umbrel_queue.enqueue(upload_video_to_umbrel, args=[filepath], meta=job_meta)
+        umbrel_queue.enqueue(
+            upload_video_to_umbrel, args=[filepath], meta=job_meta, retry=UPLOAD_RETRY
+        )
         return
 
     ffmpeg_job = ffmpeg_queue.enqueue(
@@ -439,7 +463,10 @@ def _enqueue_processing(
     )
     try:
         umbrel_queue.enqueue(
-            upload_video_to_umbrel, depends_on=ffmpeg_job, meta=job_meta
+            upload_video_to_umbrel,
+            depends_on=ffmpeg_job,
+            meta=job_meta,
+            retry=UPLOAD_RETRY,
         )
     except Exception:
         # Best-effort: a worker may already have picked up the ffmpeg job, so this

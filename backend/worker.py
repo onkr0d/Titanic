@@ -20,4 +20,4 @@ if __name__ == "__main__":
     queues = sys.argv[1:] or ["default"]
     conn = Redis(password=os.environ.get("REDIS_PASSWORD") or None)  # matches start.sh --requirepass
     worker = Worker([Queue(q, connection=conn) for q in queues], connection=conn)
-    worker.work()
+    worker.work(with_scheduler=True)  # needed for delayed retries

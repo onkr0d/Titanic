@@ -6,6 +6,14 @@ import { Key } from 'extruded/react'
 import './index.css'
 import App from './App.tsx'
 
+// A tab opened before a deploy asks for code the deploy removed; reload once to get the new version.
+addEventListener('vite:preloadError', (event) => {
+  if (sessionStorage.getItem('reloaded-for-deploy')) return
+  sessionStorage.setItem('reloaded-for-deploy', '1')
+  event.preventDefault()
+  location.reload()
+})
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary fallback={

@@ -440,6 +440,22 @@
             </div>
         </div>
 
+        <div class="card">
+            <div class="card-title">
+                Playback Key
+            </div>
+            <p class="card-subtitle">Signs the links used to watch clips. The VPS needs the same key.</p>
+
+            <div class="field">
+                <label for="playback_key">Key</label>
+                <input type="text" id="playback_key" readonly placeholder="Hidden">
+                <p class="hint">Set this as PLAYBACK_KEY on the VPS. Keep it private.</p>
+            </div>
+            <button class="btn btn-primary" onclick="copyPlaybackKey()">
+                Show and Copy
+            </button>
+        </div>
+
         <div class="actions">
             <button class="btn btn-primary" id="save-btn" onclick="saveSettings()">
                 Save Settings
@@ -616,6 +632,21 @@
                 showToast(e.message, 'error');
             } finally {
                 setLoading(false);
+            }
+        }
+
+        async function copyPlaybackKey() {
+            try {
+                const res = await fetch('/api/playback-key');
+                const body = await res.json();
+                if (!res.ok) throw new Error(body.error || 'Failed to load the key');
+                const input = document.getElementById('playback_key');
+                input.value = body.key;
+                input.select();
+                // navigator.clipboard doesn't exist on Umbrel's plain-HTTP pages.
+                showToast(document.execCommand('copy') ? 'Key copied' : 'Key selected: press Ctrl+C or ⌘C to copy', 'success');
+            } catch (e) {
+                showToast(e.message, 'error');
             }
         }
 

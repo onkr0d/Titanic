@@ -1,6 +1,8 @@
 pub mod auth;
 pub mod config;
 pub mod error;
+pub mod library;
+pub mod playback;
 pub mod settings;
 pub mod upload;
 
@@ -9,17 +11,20 @@ use axum::{
     extract::{DefaultBodyLimit, Multipart, State},
     http::HeaderMap,
     response::Json,
-    routing::{get, post},
+    routing::{get, post, put},
 };
-use axum::extract::multipart::MultipartError;
+use axum::extract::multipart::{Field, MultipartError};
 use axum::http::{HeaderName, HeaderValue, Method};
 use tower_http::{cors::CorsLayer, limit::RequestBodyLimitLayer, trace::TraceLayer};
 
 use serde::{Deserialize, Serialize};
+use sentry::Hub;
+use sentry::integrations::tower::{SentryHttpLayer, SentryLayer};
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
-use tracing::info;
+use tracing::{error, info};
 
 use error::AppError;
 use upload::SpaceInfo;
@@ -35,6 +40,9 @@ struct UploadResponse {
     message: String,
     filename: String,
     plex_path: String,
+    /// Relative to the Clips directory, as in `/api/library`.
+    path: String,
+    thumbnail: bool,
     folder: Option<String>,
 }
 
@@ -48,6 +56,9 @@ pub struct AppState {
     pub uploader: upload::VideoUploader,
     pub data_dir: String,
     pub sentry_guard: settings::SentryGuard,
+    /// `None` if the key is unusable: playback is off, uploads still work.
+    pub playback_key: Option<playback::PlaybackKey>,
+    pub durations: library::DurationCache,
 }
 
 impl From<MultipartError> for AppError {
@@ -60,7 +71,13 @@ const CONTENT_LENGTH_LIMIT: usize = 20 * 1024 * 1024 * 1024; // 20GB
 
 const SETTINGS_BODY_LIMIT: usize = 64 * 1024; // 64KB
 
-/// Published port (3029): every route verifies a token; no settings writes.
+/// Gives each request its own Sentry scope. Based on the main hub, which settings changes
+/// update, rather than the worker thread's copy, which they don't.
+fn request_hub<B>(_: &axum::http::Request<B>) -> Arc<Hub> {
+    Arc::new(Hub::new_from_top(Hub::main()))
+}
+
+/// Published port (3029): every route verifies a token or a signed link; no settings writes.
 pub fn build_public_router(state: Arc<AppState>) -> Router<()> {
     let cors = CorsLayer::new()
         .allow_origin([
@@ -83,13 +100,30 @@ pub fn build_public_router(state: Arc<AppState>) -> Router<()> {
             HeaderName::from_static("sentry-trace"),
         ]);
 
-    Router::new()
-        .route("/health", get(health_check))
+    let api = Router::new()
         .route("/api/upload", post(upload_video))
         .route("/api/space", get(space_check))
         .route("/api/folders", get(list_folders))
+        .route("/api/library", get(library::list_clips))
+        .route(
+            "/api/thumbnail/{*path}",
+            put(library::put_thumbnail)
+                .layer(DefaultBodyLimit::max(library::MAX_THUMBNAIL_BYTES)),
+        )
         .route("/api/settings", get(settings::get_public_settings))
-        .layer(TraceLayer::new_for_http())
+        .layer(SentryHttpLayer::default().enable_transaction());
+
+    // No SentryHttpLayer: a player sends many range requests, and it would record link signatures.
+    let media = Router::new()
+        .route("/v/{*path}", get(playback::serve_clip))
+        .route("/t/{*path}", get(playback::serve_thumbnail));
+
+    Router::new()
+        .route("/health", get(health_check))
+        .merge(api)
+        .merge(media)
+        .layer(TraceLayer::new_for_http().on_failure(())) // AppError already reports these
+        .layer(SentryLayer::new(request_hub))
         .layer(cors)
         .layer(DefaultBodyLimit::disable())
         .layer(RequestBodyLimitLayer::new(CONTENT_LENGTH_LIMIT))
@@ -105,7 +139,9 @@ pub fn build_private_router(state: Arc<AppState>) -> Router<()> {
         .route("/settings", get(settings::settings_page))
         .route("/api/settings", get(settings::get_settings).put(settings::put_settings))
         .route("/api/folders", get(list_folders_local))
-        .layer(TraceLayer::new_for_http())
+        .route("/api/playback-key", get(playback::get_key))
+        .layer(TraceLayer::new_for_http().on_failure(())) // AppError already reports these
+        .layer(SentryLayer::new(request_hub))
         .layer(RequestBodyLimitLayer::new(SETTINGS_BODY_LIMIT))
         .with_state(state)
 }
@@ -115,6 +151,28 @@ async fn health_check() -> Json<HealthResponse> {
         status: "healthy".to_string(),
         timestamp: chrono::Utc::now(),
     })
+}
+
+/// Deletes a partial upload however the request ends.
+struct TempUpload(PathBuf);
+
+impl Drop for TempUpload {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Reads a small field. `None` if it's over `max`, with the rest read and discarded.
+async fn read_small_field(mut field: Field<'_>, max: usize) -> Result<Option<Vec<u8>>, AppError> {
+    let mut data = Vec::new();
+    let mut too_big = false;
+    while let Some(chunk) = field.chunk().await? {
+        too_big |= data.len() + chunk.len() > max;
+        if !too_big {
+            data.extend_from_slice(&chunk);
+        }
+    }
+    Ok((!too_big).then_some(data))
 }
 
 async fn upload_video(
@@ -147,10 +205,12 @@ async fn upload_video(
     let mut temp_file = File::create(&temp_file_path)
         .await
         .map_err(|e| AppError::InternalError(format!("Failed to create temp file: {e}")))?;
+    let _cleanup = TempUpload(temp_file_path.clone());
 
     // Extract file and folder from multipart
     let mut filename: Option<String> = None;
     let mut folder: Option<String> = None;
+    let mut thumbnail: Option<Vec<u8>> = None;
     let mut field_found = false;
 
     info!("Starting multipart processing");
@@ -179,6 +239,12 @@ async fn upload_video(
                     info!("Received folder parameter: {:?}", folder);
                 }
             }
+            Some("thumbnail") => {
+                thumbnail = read_small_field(field, library::MAX_THUMBNAIL_BYTES).await?;
+                if thumbnail.is_none() {
+                    error!("Ignoring an oversized thumbnail");
+                }
+            }
             Some(other) => {
                 info!("Received other field: {}", other);
             }
@@ -190,8 +256,6 @@ async fn upload_video(
     drop(temp_file);
 
     if !field_found {
-        // Clean up temp file if it was created but no field was found
-        let _ = tokio::fs::remove_file(&temp_file_path).await;
         return Err(AppError::UploadError(
             "No 'file' field in multipart request".to_string(),
         ));
@@ -202,8 +266,6 @@ async fn upload_video(
 
     // Validate file extension
     if !is_valid_video_file(&filename) {
-        // Clean up the temp file before returning the error
-        let _ = tokio::fs::remove_file(&temp_file_path).await;
         return Err(AppError::UploadError("Invalid file type".to_string()));
     }
 
@@ -218,7 +280,15 @@ async fn upload_video(
         .await?;
     info!("Upload completed, saved to: {}", plex_path);
 
-    // The temp file is moved by upload_video, so no need to delete it here.
+    let path = PathBuf::from(&plex_path)
+        .strip_prefix(state.uploader.clips_dir())
+        .map(|p| p.to_string_lossy().into_owned())
+        .map_err(|e| AppError::InternalError(format!("Saved outside the library: {e}")))?;
+
+    // The video is already saved, so a thumbnail problem must not fail the upload.
+    let stored = library::set_thumbnail(&state.data_dir, &path, thumbnail.as_deref())
+        .await
+        .inspect_err(|e| error!(path, "Saved a clip without its thumbnail: {e}"));
 
     info!("Successfully saved {} to {}", filename, plex_path);
 
@@ -226,6 +296,8 @@ async fn upload_video(
         message: "File saved successfully".to_string(),
         filename,
         plex_path,
+        path,
+        thumbnail: stored.is_ok() && thumbnail.is_some(),
         folder: folder.clone(),
     }))
 }

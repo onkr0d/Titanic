@@ -52,6 +52,7 @@ jobs:
           context: ./titanic
           push: true
           platforms: ${{ matrix.platform }}
+          build-args: RELEASE=${{ github.ref_name }}
           # Tag: titanic:v1.0.0-amd64
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/titanic:${{ github.ref_name }}${{ matrix.suffix }}
           # Read from the DEV cache to speed up release builds!

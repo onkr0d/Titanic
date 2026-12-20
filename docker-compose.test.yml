@@ -18,6 +18,7 @@ services:
       - SETTINGS_BIND_ADDRESS=0.0.0.0:3031
       - PLEX_MEDIA_PATH=/downloads
       - DATA_DIR=/data
+      - PLAYBACK_KEY=e2e-tests-only-playback-key-0123456789
     volumes:
       - test_downloads:/downloads
       - test_data:/data

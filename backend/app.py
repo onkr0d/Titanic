@@ -21,6 +21,8 @@ from rq import Queue, Retry
 from sentry_sdk.integrations.quart import QuartIntegration
 from werkzeug.exceptions import RequestTimeout
 
+import playback
+import plays
 from fileutils import remove_quietly, sanitize_path_component, scrub_event
 from jobs.job import compress_video, upload_video_to_umbrel
 from jobs.shareable import (
@@ -101,6 +103,9 @@ elif IS_DEV:
     )
 else:
     raise FileNotFoundError(f"Firebase credentials file not found: {cred_path}")
+
+if not playback.get_key():
+    logger.error("PLAYBACK_KEY is missing or too short; the library is off, uploads still work")
 
 # Configure upload settings
 UPLOAD_FOLDER = os.path.abspath("videos")  # Base directory for videos
@@ -253,7 +258,12 @@ def verify_firebase_token(f):
 async def verify_app_check() -> None:
     # no AppCheck for OPTIONS requests (CORS preflight), health endpoint, or when
     # the local dev auth bypass is explicitly enabled
-    if DEV_AUTH_BYPASS or request.method == "OPTIONS" or request.path == "/health":
+    # /internal/verify comes from Caddy, on behalf of a <video> that can't send headers
+    if (
+        DEV_AUTH_BYPASS
+        or request.method == "OPTIONS"
+        or request.path in ("/health", "/internal/verify")
+    ):
         return
 
     app_check_token = request.headers.get("X-Firebase-AppCheck", default="")
@@ -596,6 +606,23 @@ async def upload_video():
         return jsonify({"error": f"Unexpected error: {str(e)}"}), 500
 
 
+async def _umbrel_get(path, timeout):
+    """GET from the Umbrel as the current user, returning the parsed JSON.
+
+    In a thread: an unreachable Umbrel would otherwise stall every other request,
+    including the link checks that playback waits on.
+    """
+    base = os.environ.get("UMBREL_SERVER_URL", "http://umbrel:3029")
+    headers = {"Authorization": request.headers.get("Authorization")}
+
+    def get():
+        response = requests.get(base + path, headers=headers, timeout=timeout)
+        response.raise_for_status()
+        return response.json()
+
+    return await asyncio.to_thread(get)
+
+
 @app.route("/api/health")
 @verify_firebase_token
 async def health_check():
@@ -608,18 +635,7 @@ async def space():
     # Forward to Umbrel server to get actual disk space of the mounted volume
     try:
         logger.debug("Fetching disk space from Umbrel server")
-        umbrel_base_url = os.environ.get("UMBREL_SERVER_URL", "http://umbrel:3029")
-        umbrel_url = umbrel_base_url + "/api/space"
-
-        # Forward the authorization headers
-        headers = {
-            "Authorization": request.headers.get("Authorization"),
-        }
-
-        response = requests.get(umbrel_url, headers=headers, timeout=10)
-        response.raise_for_status()
-
-        space_data = response.json()
+        space_data = await _umbrel_get("/api/space", timeout=10)
         return jsonify(space_data), 200
 
     except requests.exceptions.RequestException as e:
@@ -647,18 +663,7 @@ async def get_config():
     }
     try:
         logger.debug("Fetching settings from Umbrel server for config extraction")
-        umbrel_base_url = os.environ.get("UMBREL_SERVER_URL", "http://umbrel:3029")
-        umbrel_url = umbrel_base_url + "/api/settings"
-
-        # Forward the authorization headers
-        headers = {
-            "Authorization": request.headers.get("Authorization"),
-        }
-
-        response = requests.get(umbrel_url, headers=headers, timeout=10)
-        response.raise_for_status()
-
-        settings_data = response.json()
+        settings_data = await _umbrel_get("/api/settings", timeout=10)
         return jsonify(
             {
                 "default_folder": settings_data.get("default_folder"),
@@ -678,20 +683,7 @@ async def get_folders():
     """Get available folders from Umbrel server"""
     try:
         logger.debug("Fetching folders from Umbrel server")
-        # Build folders URL from base server URL
-        umbrel_base_url = os.environ.get("UMBREL_SERVER_URL", "http://umbrel:3029")
-
-        umbrel_url = umbrel_base_url + "/api/folders"
-
-        # Forward the authorization headers
-        headers = {
-            "Authorization": request.headers.get("Authorization"),
-        }
-
-        response = requests.get(umbrel_url, headers=headers, timeout=30)
-        response.raise_for_status()
-
-        folders_data = response.json()
+        folders_data = await _umbrel_get("/api/folders", timeout=30)
         logger.debug(f"Retrieved folders: {folders_data}")
 
         return jsonify(folders_data), 200
@@ -702,6 +694,45 @@ async def get_folders():
     except Exception as e:
         logger.error(f"Unexpected error fetching folders: {str(e)}")
         return jsonify({"error": f"Unexpected error: {str(e)}"}), 500
+
+
+@app.route("/api/library")
+@verify_firebase_token
+async def get_library():
+    """Every clip, with links that play it for the next 12 hours."""
+    key = playback.get_key()
+    if not key:
+        return jsonify({"error": "Playback is not configured"}), 503
+    try:
+        library = await _umbrel_get("/api/library", timeout=30)
+        return jsonify({"clips": [playback.with_links(key, c) for c in library["clips"]]}), 200
+    except requests.exceptions.RequestException as e:
+        logger.error(f"Error fetching library from Umbrel: {str(e)}")
+        return jsonify({"error": "The library is unreachable"}), 502
+
+
+@app.route("/internal/verify")
+async def verify_link():
+    """Caddy asks this before serving /v and /t. Not reachable from outside."""
+    key = playback.get_key()
+    if key and playback.is_valid(key, request.headers.get("X-Forwarded-Uri", "")):
+        return "", 204
+    return jsonify({"error": "Invalid or expired link"}), 403
+
+
+@app.route("/api/plays", methods=["POST"])
+@verify_firebase_token
+async def record_play():
+    """The player reports here while a clip is being watched."""
+    try:
+        doc_id, fields = plays.parse(
+            await request.get_json(silent=True), request.user.get("email")
+        )
+    except ValueError as e:
+        logger.error(f"Rejected a play report: bad {e}")
+        return jsonify({"error": f"Invalid {e}"}), 400
+    await asyncio.to_thread(plays.record, doc_id, fields)
+    return "", 204
 
 
 @app.route("/health")

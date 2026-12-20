@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 
 import sentry_sdk
 from sentry_sdk.integrations.logging import LoggingIntegration
@@ -40,5 +41,7 @@ def init_sentry(dsn, integration, **overrides):
         # Streamed spans bypass before_send
         "before_send_span": scrub_event,
         "traces_sample_rate": traces_sample_rate(),
+        # Caddy asks /internal/verify about every range request a player makes
+        "ignore_spans": [re.compile(r"(https?://[^/]+)?/(internal/verify|health)(\?.*)?")],
     }
     sentry_sdk.init(**{**options, **overrides})

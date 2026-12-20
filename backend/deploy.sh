@@ -11,7 +11,9 @@ if [ -d ~/.docker/cli-plugins ]; then ln -s ~/.docker/cli-plugins "$cfg/cli-plug
 DOCKER_CONFIG="$cfg" docker login ghcr.io -u "$1" --password-stdin
 DOCKER_CONFIG="$cfg" "${compose[@]}" pull
 
-# Detached because quart's 6h stop_grace_period would block CD; flock serializes overlapping deploys.
-setsid nohup flock deploy.lock \
-  bash -c "${compose[*]} up -d --remove-orphans && docker image prune -f" </dev/null >>deploy.log 2>&1 &
+# Web first and under its own lock, so it never waits for an encode. Detached because the worker's
+# 6h stop_grace_period would block CD; flock serializes overlapping deploys.
+setsid nohup bash -c "flock web.lock ${compose[*]} up -d --no-deps quart caddy \
+  && flock deploy.lock ${compose[*]} up -d --remove-orphans && docker image prune -f" \
+  </dev/null >>deploy.log 2>&1 &
 echo "Pulled; recreate running in background (see ~/TitanicProd/deploy.log)"

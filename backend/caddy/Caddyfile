@@ -9,7 +9,7 @@ http://compress.ivan.boston {
 }
 
 # Proxy from port 5000
-compress.ivan.boston {
+{$SITE_ADDRESS:compress.ivan.boston} {
 	encode gzip
 
 	# Allow large file uploads (20GB)
@@ -30,7 +30,14 @@ compress.ivan.boston {
 	# Log all requests
 	log {
 		output stdout
-		format console
+		format filter {
+			wrap console
+			fields {
+				request>uri query {
+					replace sig REDACTED
+				}
+			}
+		}
 	}
 
 	@health {
@@ -41,9 +48,29 @@ compress.ivan.boston {
         respond 200
     }
 
+	# For Caddy's own subrequests, below
+	handle /internal/* {
+		respond 404
+	}
+
+	# Clips and thumbnails come straight from the Umbrel, once Quart approves the link
+	@media path /v/* /t/*
+	handle @media {
+		forward_auth {$QUART_UPSTREAM:localhost:5000} {
+			uri /internal/verify
+		}
+		reverse_proxy {$UMBREL_UPSTREAM:umbrel:3029} {
+			transport http {
+				dial_timeout 5s
+			}
+		}
+	}
+
 	# Reverse proxy to quart service
-	reverse_proxy localhost:5000 {
-		header_up Host {host}
-		header_up X-Real-IP {remote_host}
+	handle {
+		reverse_proxy {$QUART_UPSTREAM:localhost:5000} {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+		}
 	}
 }

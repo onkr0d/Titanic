@@ -26,7 +26,7 @@ STATUS_SHAREABLE_ONLY = "shareable_only"
 STATUS_FAILED = "failed"
 
 
-def _never_raises(func):
+def never_raises(func):
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
         try:
@@ -54,8 +54,8 @@ def _ensure_app():
         return firebase_admin.get_app()
 
 
-def _collection():
-    """The metrics collection, or None when Firebase isn't available.
+def get_collection(name=COLLECTION):
+    """A metrics collection, or None when Firebase isn't available.
 
     Deliberately uncached: RQ forks a work horse per job, so a cache would never
     survive to a second use, and caching a None would disable metrics for the
@@ -69,12 +69,12 @@ def _collection():
         # import, wasted in processes that will never write a metric.
         from firebase_admin import firestore
 
-        return firestore.client().collection(COLLECTION)
+        return firestore.client().collection(name)
     except Exception:
         # Quiet in dev, where having no credentials is normal.
         dev = os.environ.get("IS_DEV", "false").lower() == "true"
         log = logger.debug if dev else logger.warning
-        log("Firestore unavailable; transcode metrics disabled", exc_info=True)
+        log("Firestore unavailable; %s metrics disabled", name, exc_info=True)
         return None
 
 
@@ -106,7 +106,7 @@ def _size_or_none(path):
 
 def load_documents() -> list[dict]:
     """Every recorded job. Empty when Firestore isn't reachable."""
-    collection = _collection()
+    collection = get_collection()
     return [d.to_dict() for d in collection.stream()] if collection else []
 
 
@@ -170,7 +170,7 @@ class JobRecord:
         self._fields = {}
         self._capture_source(input_file, probe, target_size_mb, uploader_email)
 
-    @_never_raises
+    @never_raises
     def _capture_source(self, input_file, probe, target_size_mb, uploader_email):
         self._fields = {
             "created_at": datetime.now(UTC),
@@ -195,9 +195,9 @@ class JobRecord:
             }
         )
 
-    @_never_raises
+    @never_raises
     def _write(self, fields):
-        collection = _collection()
+        collection = get_collection()
         if collection is None:
             return
         # merge so a re-processed upload updates its document rather than
@@ -206,7 +206,7 @@ class JobRecord:
             {**self._fields, **fields}, merge=True, timeout=WRITE_TIMEOUT_SECONDS
         )
 
-    @_never_raises
+    @never_raises
     def finish(
         self,
         status,
@@ -225,12 +225,25 @@ class JobRecord:
             }
         )
 
-    @_never_raises
+    @never_raises
     def fail(self, exc):
         # Class name only. Exception messages embed the upload path, and so the
         # user's filename — CalledProcessError stringifies the whole argv. Sentry
         # holds the detail; this keeps filenames out of the collection.
         self._write({"status": STATUS_FAILED, "failure_reason": type(exc).__name__})
+
+
+@never_raises
+def record_clip(doc_id, clip_id):
+    """Link a transcode to the clips it produced, so plays can be joined to it."""
+    collection = get_collection() if doc_id else None
+    if collection is None:
+        return
+    from firebase_admin import firestore
+
+    collection.document(doc_id).set(
+        {"clip_ids": firestore.ArrayUnion([clip_id])}, merge=True, timeout=WRITE_TIMEOUT_SECONDS
+    )
 
 
 def _float_or_none(value):

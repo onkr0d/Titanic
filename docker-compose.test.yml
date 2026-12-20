@@ -51,6 +51,7 @@ services:
       # Discard port: Sentry init runs, nothing is ever sent
       - SENTRY_DSN=http://e2e@127.0.0.1:9/1
       - SENTRY_RQ_DSN=http://e2e@127.0.0.1:9/1
+      - PLAYBACK_KEY=e2e-tests-only-playback-key-0123456789
     ports:
       - "6969:5000"
     volumes:
@@ -61,6 +62,19 @@ services:
       timeout: 3s
       retries: 10
       start_period: 10s
+
+  # Stock image: only our Caddyfile is under test
+  caddy:
+    image: caddy:2-alpine
+    container_name: titanic_test_caddy
+    environment:
+      - SITE_ADDRESS=http://:8080
+      - QUART_UPSTREAM=quart:5000
+      - UMBREL_UPSTREAM=umbrel:3029
+    volumes:
+      - ./backend/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      - "8088:8080"
 
 volumes:
   test_downloads:

@@ -84,3 +84,28 @@ def test_secrets_stay_out_of_redis_commands(sent):
     sentry_sdk.flush()
     assert "enqueue failed" in json.dumps(sent)
     assert CANARY not in json.dumps(sent)
+
+
+def test_playback_secrets_are_scrubbed(sent):
+    logging.getLogger("app").error(
+        f"GET http://umbrel:3029/v/a.mp4?exp=1&sig={CANARY}&dl=1 with Signed 1:{CANARY}"
+    )
+    sentry_sdk.flush()
+    assert "a.mp4" in json.dumps(sent)
+    assert CANARY not in json.dumps(sent)
+
+
+@pytest.mark.parametrize(
+    "name, kept",
+    [
+        ("http://localhost:5000/internal/verify", False),
+        ("http://localhost:5000/health", False),
+        ("http://localhost:5000/api/library", True),
+        ("http://localhost:5000/api/health", True),
+    ],
+)
+def test_link_checks_are_not_traced(sent, name, kept):
+    with sentry_sdk.start_span(name=name):
+        pass
+    sentry_sdk.flush()
+    assert bool(sent) is kept

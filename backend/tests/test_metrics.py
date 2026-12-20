@@ -32,7 +32,7 @@ class _FakeCollection:
 @pytest.fixture
 def writes(monkeypatch):
     captured = []
-    monkeypatch.setattr(metrics, "_collection", lambda: _FakeCollection(captured))
+    monkeypatch.setattr(metrics, "get_collection", lambda: _FakeCollection(captured))
     return captured
 
 
@@ -51,7 +51,7 @@ def test_metrics_failure_does_not_fail_the_upload(pipeline, monkeypatch):
         def document(self, _id):
             raise RuntimeError("firestore is down")
 
-    monkeypatch.setattr(metrics, "_collection", lambda: Exploding())
+    monkeypatch.setattr(metrics, "get_collection", lambda: Exploding())
     input_file, output_file, _ = pipeline
 
     assert job.compress_video(input_file) == [output_file]
@@ -81,10 +81,10 @@ def test_worker_process_initializes_firebase_itself(monkeypatch):
 
 
 def test_writes_are_a_clean_no_op_when_firestore_is_absent(pipeline, monkeypatch, caplog):
-    # The shipped-but-disabled path: no credentials, so `_collection()` is None.
-    # `_never_raises` would swallow a real error here and leave a broken no-op
+    # The shipped-but-disabled path: no credentials, so `get_collection()` is None.
+    # `never_raises` would swallow a real error here and leave a broken no-op
     # looking healthy, so assert the run was silent rather than merely survivable.
-    monkeypatch.setattr(metrics, "_collection", lambda: None)
+    monkeypatch.setattr(metrics, "get_collection", lambda: None)
     input_file, output_file, _ = pipeline
 
     with caplog.at_level(logging.ERROR, logger=metrics.logger.name):
@@ -147,7 +147,7 @@ def test_the_record_names_the_uploader(pipeline, writes, monkeypatch, tmp_path):
     response = asyncio.run(app.app.test_client().post("/api/upload", files={"file": clip}))
     assert response.status_code == 200
 
-    monkeypatch.setattr(job.rq, "get_current_job", lambda: SimpleNamespace(meta=queued["meta"]))
+    monkeypatch.setattr(job.rq, "get_current_job", lambda: SimpleNamespace(meta=dict(queued["meta"]), save_meta=lambda: None))
     job.compress_video(*queued["args"])
     assert document(writes)["uploader_email"] == "dev@example.com"
     # RQ logs a job's arguments and Sentry copies them, so it must not travel there.

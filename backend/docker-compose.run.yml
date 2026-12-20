@@ -1,5 +1,4 @@
-services:
-  quart:
+x-backend: &backend
     image: ghcr.io/onkr0d/titanic/backend:latest
     network_mode: host  # Use host networking to access Tailscale
     user: "${UID:-1000}:${GID:-1000}"  # Use host user ID or default to 1000
@@ -16,15 +15,35 @@ services:
       - SENTRY_RQ_DSN=${SENTRY_RQ_DSN}
       - SENTRY_TRACES_SAMPLE_RATE=${SENTRY_TRACES_SAMPLE_RATE}
       - ENABLE_RNNOISE=${ENABLE_RNNOISE:-true}  # Set to 'true' to enable RNNoise denoising on mic track
+      - PLAYBACK_KEY=${PLAYBACK_KEY:-}  # from the Umbrel app's settings page
     secrets:
       - admin-sdk-cred
+    restart: unless-stopped
+
+services:
+  # The web server only, so deploys don't interrupt playback
+  quart:
+    <<: *backend
+    command: ["sh", "./start.sh", "web"]
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
       interval: 30s
       timeout: 5s
       retries: 3
+
+  # Redis and the encode and delivery queues
+  worker:
+    <<: *backend
+    command: ["sh", "./start.sh", "worker"]
+    # After quart: the first deploy of this file must stop the old all-in-one container's Redis first
+    depends_on:
+      - quart
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping | grep -q PONG"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     stop_grace_period: 6h
-    restart: unless-stopped
 
   caddy:
     image: ghcr.io/onkr0d/titanic/caddy:latest

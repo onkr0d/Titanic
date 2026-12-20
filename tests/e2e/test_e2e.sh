@@ -6,6 +6,7 @@ set -euo pipefail
 UMBREL_URL="http://localhost:3029"
 SETTINGS_URL="http://localhost:3031"
 QUART_URL="http://localhost:6969"
+CADDY_URL="http://localhost:8088"
 PASS=0
 FAIL=0
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -31,6 +32,7 @@ wait_for() {
 
 wait_for "$UMBREL_URL/health" "Umbrel (Rust)"
 wait_for "$QUART_URL/health"  "Quart (Python)"
+wait_for "$CADDY_URL/health"  "Caddy"
 
 # ── Umbrel (Rust) tests ────────────────────────────────────────────
 echo ""
@@ -186,6 +188,44 @@ echo "$body" | grep -q '"default_folder"' && pass "GET /api/config has 'default_
 # Shareable capability flags gate the frontend's size-cap UI
 echo "$body" | grep -q '"skip_if_under"' && pass "GET /api/config advertises 'skip_if_under'" || fail "GET /api/config body" "missing 'skip_if_under'"
 echo "$body" | grep -q '"supports_only"' && pass "GET /api/config advertises 'supports_only'" || fail "GET /api/config body" "missing 'supports_only'"
+
+# ── Playback through Caddy ─────────────────────────────────────────
+echo ""
+echo "🎬 Playback through Caddy"
+
+code() { curl -s -o /dev/null -w "%{http_code}" "$@"; }
+
+LINK=$(curl -sf "$CADDY_URL/api/library" | python3 -c '
+import json, sys
+print(next(c["url"] for c in json.load(sys.stdin)["clips"] if c["name"] == "test_upload.mp4"))')
+[ -n "$LINK" ] && pass "GET /api/library has a link for the upload" || fail "GET /api/library" "no link"
+
+curl -sf -o /tmp/played.mp4 "$CADDY_URL$LINK" && cmp -s /tmp/played.mp4 "$TEST_FILE" \
+    && pass "the link plays the clip" || fail "the link" "wrong or missing content"
+status=$(code -r 0-3 "$CADDY_URL$LINK")
+[ "$status" = "206" ] && pass "seeking works → 206" || fail "seeking" "got $status"
+curl -sfI "$CADDY_URL$LINK&dl=1" | grep -qi "^content-disposition: attachment" \
+    && pass "dl=1 downloads" || fail "dl=1" "no attachment header"
+
+docker logs titanic_test_caddy 2>&1 | grep -q "sig=REDACTED" \
+    && ! docker logs titanic_test_caddy 2>&1 | grep -q "${LINK##*sig=}" \
+    && pass "link signatures stay out of the logs" || fail "Caddy logs" "signature not redacted"
+
+status=$(code "$CADDY_URL${LINK/test_upload/other_clip}")
+[ "$status" = "403" ] && pass "altered link → 403" || fail "altered link" "got $status"
+status=$(code "$CADDY_URL${LINK%%\?*}")
+[ "$status" = "403" ] && pass "unsigned link → 403" || fail "unsigned link" "got $status"
+status=$(code -H "X-Forwarded-Uri: $LINK" "$CADDY_URL${LINK%%\?*}")
+[ "$status" = "403" ] && pass "forged X-Forwarded-Uri → 403" || fail "forged X-Forwarded-Uri" "got $status"
+for path in /internal/verify //internal/verify /%69nternal/verify /internal/../internal/verify; do
+    status=$(code --path-as-is -H "X-Forwarded-Uri: $LINK" "$CADDY_URL$path")
+    [ "$status" = "404" ] && pass "$path is not public → 404" || fail "$path" "got $status"
+done
+
+status=$(code -X POST "$CADDY_URL/api/plays" -H "Content-Type: application/json" -d '{
+    "play_id": "3f2b8c1e-9a55-4c1d-8f52-0d6f0b7f9a11", "clip_id": "0123456789abcdef",
+    "folder": "E2ETestFolder", "device": "phone", "duration": 10, "watched": 5, "furthest": 9}')
+[ "$status" = "204" ] && pass "POST /api/plays → 204" || fail "POST /api/plays" "got $status"
 
 # ── Summary ────────────────────────────────────────────────────────
 echo ""

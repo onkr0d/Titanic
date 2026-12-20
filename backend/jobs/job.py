@@ -14,8 +14,9 @@ import rq
 from firebase_admin import credentials
 from requests_toolbelt import MultipartEncoder, MultipartEncoderMonitor
 
+import playback
 from fileutils import remove_quietly
-from jobs import metrics
+from jobs import metrics, thumbnail
 from jobs.shareable import _X265_PARAMS, build_shareable_copy, fits_target
 
 # Logging configuration note:
@@ -518,6 +519,15 @@ def _uploader_email() -> str | None:
     return current.meta.get("uploader_email") if current else None
 
 
+@metrics.never_raises
+def _remember_metrics_doc(rec):
+    """Lets the delivery job link the saved clips to this transcode."""
+    current = rq.get_current_job()
+    if current:
+        current.meta["metrics_doc"] = rec.doc_id
+        current.save_meta()
+
+
 def compress_video(
     input_file: str,
     target_size_mb: float | None = None,
@@ -534,6 +544,7 @@ def compress_video(
         target_size_mb=target_size_mb,
         uploader_email=_uploader_email(),
     )
+    _remember_metrics_doc(rec)
     try:
         return _compress_video(input_file, target_size_mb, keep_full_quality, rec)
     except Exception as exc:
@@ -779,7 +790,10 @@ def generate_fresh_auth_headers(job_meta):
 
 @retry_with_exponential_backoff(max_retries=5, base_delay=1.0, max_delay=30.0)
 def _send_video_to_umbrel(compressed_file, job):
-    """Stream the file to the Umbrel server. Retried on transient network errors."""
+    """Stream the file to the Umbrel server. Retried on transient network errors.
+
+    Returns the path it was saved under, or None from an Umbrel app that predates it.
+    """
     # Get Umbrel server URL from environment
     umbrel_url = os.environ.get("UMBREL_SERVER_URL", "http://umbrel:3029")
 
@@ -809,7 +823,11 @@ def _send_video_to_umbrel(compressed_file, job):
     file_handle = None
     try:
         file_handle = open(compressed_file, "rb")
-        fields = {"file": (os.path.basename(compressed_file), file_handle, "video/mp4")}
+        fields = {}
+        jpeg = thumbnail.build_quietly(compressed_file)
+        if jpeg:
+            fields["thumbnail"] = ("thumbnail.jpg", jpeg, "image/jpeg")
+        fields["file"] = (os.path.basename(compressed_file), file_handle, "video/mp4")
 
         if folder:
             fields["folder"] = folder
@@ -858,6 +876,7 @@ def _send_video_to_umbrel(compressed_file, job):
 
         logger.debug(f"Successfully uploaded video to Umbrel: {compressed_file}")
         logger.info(f"Video uploaded to Umbrel: {os.path.basename(compressed_file)}")
+        return response_data.get("path")
     finally:
         if file_handle is not None:
             file_handle.close()
@@ -875,6 +894,7 @@ def _files_to_upload(job, input_file):
             result = job.dependency.return_value(
                 True
             )  # Get the result from the ffmpeg job
+            job.meta["metrics_doc"] = job.dependency.meta.get("metrics_doc")
             logger.debug(f"Got file(s) from dependency job: {result}")
     except Exception:
         logger.warning(
@@ -911,11 +931,13 @@ def upload_video_to_umbrel(input_file=None):
             if not os.path.exists(f):
                 raise FileNotFoundError(f"File not found: {f}")
             logger.debug(f"Starting upload to Umbrel for file: {f}")
-            _send_video_to_umbrel(f, job)
+            saved_path = _send_video_to_umbrel(f, job)
             # Saved before the delete, so a crash in between can't fail the retry.
             files.remove(f)
             job.save_meta()
             remove_quietly(f)
+            if saved_path:
+                metrics.record_clip(job.meta.get("metrics_doc"), playback.clip_id(saved_path))
     except Exception as e:
         logger.warning(
             f"Upload to Umbrel failed, keeping {files}, "

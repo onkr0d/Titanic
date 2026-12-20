@@ -20,11 +20,12 @@ _SENSITIVE_KEYS = frozenset(
         "password",
         "api_key",
         "firebase_api_key",
+        "playback_key",
     }
 )
 _REDACTED = "[redacted]"
 _SECRET_TEXT = re.compile(
-    r"((?:^|[?&])(?:key|token|id_token|refresh_token)=|\bbearer\s+)[^&\s'\"]+", re.IGNORECASE
+    r"((?:^|[?&])(?:key|token|id_token|refresh_token|sig)=|\b(?:bearer|signed)\s+)[^&\s'\"]+", re.IGNORECASE
 )
 
 

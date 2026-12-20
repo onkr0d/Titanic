@@ -19,12 +19,12 @@ def no_firestore(monkeypatch):
     """Hard stop between the tests and the real metrics collection.
 
     A dev checkout has working service-account credentials at
-    admin-sdk-cred.json, and `_collection()` initializes Firebase itself when
+    admin-sdk-cred.json, and `get_collection()` initializes Firebase itself when
     nothing else has — so an unguarded `compress_video` test writes its fixture
     sizes straight into production. Every test that wants writes fakes the
     collection itself.
     """
-    monkeypatch.setattr(metrics, "_collection", lambda: None)
+    monkeypatch.setattr(metrics, "get_collection", lambda name=None: None)
 
 
 @pytest.fixture

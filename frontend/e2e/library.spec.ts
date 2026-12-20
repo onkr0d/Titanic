@@ -1,0 +1,207 @@
+import AxeBuilder from '@axe-core/playwright';
+import type { Page } from '@playwright/test';
+import { clip, expect, test } from './fixtures';
+
+const card = (page: Page, n: number) => page.getByRole('link', { name: `clip number ${n}`, exact: true });
+const video = (page: Page) => page.evaluate(() => {
+    const v = document.querySelector('video')!;
+    return { time: v.currentTime, paused: v.paused, muted: v.muted, rate: v.playbackRate };
+});
+const playing = (page: Page, from = 0.4) =>
+    page.waitForFunction((t) => { const v = document.querySelector('video'); return !!v && !v.paused && v.currentTime > t; }, from);
+
+test('signed out', async ({ page }) => {
+    await page.addInitScript(() => { if (origin !== 'null') localStorage.clear(); });
+    await page.goto('/');
+    const button = page.getByRole('button', { name: 'Continue with Google' });
+    await expect(button).toBeVisible();
+    expect((await button.boundingBox())!.height).toBeLessThan(56); // icon beside the label
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
+test('search, folders and sorting', async ({ page }) => {
+    await page.goto('/');
+    const count = page.getByRole('main').getByRole('status');
+    await expect(count).toHaveText('70 clips');
+
+    await page.getByLabel('Search clips').fill('number 12');
+    await expect(count).toHaveText('1 clip');
+    await page.getByLabel('Search clips').fill('zzz');
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    await expect(count).toHaveText('70 clips');
+    await expect(page.getByLabel('Search clips')).toBeFocused();
+
+    // A folder includes its subfolders.
+    await page.getByLabel('Folder').selectOption('Minecraft');
+    await expect(count).toHaveText('28 clips');
+    await page.getByLabel('Folder').selectOption('Minecraft/uncompressed');
+    await expect(count).toHaveText('14 clips');
+});
+
+test('coming back keeps filters, focus and scroll position', async ({ page }) => {
+    await page.goto('/');
+    await page.getByLabel('Sort by').selectOption('name');
+    await expect(page.getByRole('region', { name: 'All clips' })).toBeVisible(); // re-sorted
+    const link = card(page, 40);
+    await link.scrollIntoViewIfNeeded();
+    const top = () => link.evaluate((e) => e.getBoundingClientRect().top);
+    const before = await top();
+    await link.click();
+    await expect(page.getByRole('heading', { level: 1, name: 'clip number 40' })).toBeVisible();
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+
+    await page.goBack();
+    await expect(link).toBeFocused();
+    await expect(page.getByLabel('Sort by')).toHaveValue('name');
+    expect(Math.abs(await top() - before)).toBeLessThan(4);
+});
+
+test('show more moves focus to the first new clip', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Show more clips' }).click();
+    await expect(card(page, 60)).toBeFocused();
+});
+
+test('player controls and keys', async ({ page }) => {
+    await page.goto('/');
+    await card(page, 3).click();
+    await playing(page);
+
+    await page.keyboard.press('Space');
+    expect((await video(page)).paused).toBe(true);
+    await page.keyboard.press('l');
+    expect((await video(page)).time).toBeGreaterThan(10);
+    await page.keyboard.press('ArrowLeft');
+    expect((await video(page)).time).toBeLessThan(8);
+    await page.keyboard.press('m');
+    expect((await video(page)).muted).toBe(true);
+    await page.getByLabel('Speed').selectOption('2');
+    expect((await video(page)).rate).toBe(2);
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    await playing(page);
+});
+
+test('reports what was watched, not what was skipped', async ({ page, backend }) => {
+    await page.goto('/');
+    await card(page, 7).click();
+    await playing(page, 1.5);
+    await page.evaluate(() => { document.querySelector('video')!.currentTime = 37; });
+    await playing(page, 37.3);
+    await page.getByRole('button', { name: 'Pause' }).click();
+    await expect.poll(() => backend.plays.length).toBe(1);
+
+    const [play] = backend.plays;
+    expect(play).toMatchObject({ clip_id: clip(7).id, folder: 'Minecraft/uncompressed', device: test.info().project.name });
+    expect(play.watched).toBeGreaterThan(1.4);
+    expect(play.watched).toBeLessThan(6);
+    expect(play.furthest).toBeGreaterThan(37);
+    expect(play.duration).toBeCloseTo(40, 0);
+
+    // The same viewing continues under the same ID, and leaving the page sends the rest.
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    await playing(page, 38.5);
+    await page.goBack();
+    await expect.poll(() => backend.plays.length).toBeGreaterThan(1);
+    expect(backend.plays.at(-1)!.play_id).toBe(play.play_id);
+    expect(backend.plays.at(-1)!.watched).toBeGreaterThan(play.watched);
+});
+
+test('recovers when a link has stopped working', async ({ page, backend }) => {
+    backend.videoFailures = 1;
+    await page.goto('/');
+    await card(page, 2).click();
+    await playing(page);
+    expect(backend.libraryRequests).toBe(2);
+    await expect(page.getByRole('alert')).toBeHidden();
+});
+
+test("says so when a clip can't play", async ({ page, backend }) => {
+    backend.videoFailures = Infinity;
+    await page.goto('/');
+    await card(page, 2).click();
+    await expect(page.getByRole('alert')).toHaveText(/couldn't play/);
+    expect(backend.libraryRequests).toBe(2);
+    await expect.poll(() => backend.sentry.filter((e) => e.includes("Clip didn't play") && e.includes('clip number 2.mp4')).length).toBe(1);
+});
+
+test('home server offline, then back', async ({ page, backend }) => {
+    backend.libraryStatus = 502;
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: "The home server can't be reached" })).toBeVisible();
+    await expect.poll(() => backend.sentry.some((e) => e.includes('Failed to fetch library (HTTP 502)'))).toBe(true);
+    backend.libraryStatus = 200;
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(card(page, 0)).toBeVisible();
+});
+
+test('odd clips: no thumbnail, no length, recorder names, hours long', async ({ page, backend }) => {
+    const modified = new Date(2024, 2, 5).getTime() / 1000;
+    backend.clips = [
+        clip(0, { name: 'Subnautica 2 2024.03.04 - 22.41.10.05.DVR.mkv', thumbnail_url: null, duration: null, modified }),
+        clip(1, { duration: 9996, size: 3 * 2 ** 30, modified }),
+    ];
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'March 2024' })).toBeVisible();
+    await expect(page.getByRole('link', { name: /^Subnautica 2, Mar 4, 2024(,| at) 10:41/ })).toBeVisible();
+    await expect(page.getByText('2:46:36')).toBeVisible();
+});
+
+test('load times reach Sentry', async ({ page, backend }) => {
+    await page.goto('/');
+    await card(page, 3).click();
+    await playing(page);
+    await page.evaluate(() => dispatchEvent(new Event('pagehide')));
+    await expect.poll(() => backend.sentry.some((e) => e.includes('Load clip')), { timeout: 15_000 }).toBe(true);
+    // Without this the signature check in fixtures.ts could pass by never seeing a link.
+    expect(backend.sentry.some((e) => e.includes('sig=REDACTED'))).toBe(true);
+});
+
+test('empty library and unknown clip', async ({ page, backend }) => {
+    backend.clips = [];
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'No clips yet' })).toBeVisible();
+    await page.goto('/#watch-nope');
+    await expect(page.getByRole('heading', { name: 'Clip not found' })).toBeVisible();
+});
+
+test('downloads are links to the real file and are counted', async ({ page, backend }) => {
+    await page.goto('/');
+    const link = page.getByRole('link', { name: 'Download clip number 1', exact: true });
+    await expect(link).toHaveAttribute('href', /\/v\/.*&dl=1$/);
+    await link.evaluate((e) => { e.addEventListener('click', (event) => event.preventDefault()); (e as HTMLElement).click(); });
+    await expect.poll(() => backend.plays).toMatchObject([{ clip_id: clip(1).id, downloaded: true, watched: 0 }]);
+});
+
+test('an upload survives browsing the library', async ({ page }) => {
+    await page.goto('/#upload');
+    await page.locator('input[type=file]').setInputFiles({ name: 'new.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(9) });
+    await expect(page.getByText('new.mp4')).toBeVisible();
+    await page.getByRole('link', { name: 'Library', exact: true }).click();
+    await expect(page.getByText('new.mp4')).toBeHidden();
+    await page.getByRole('link', { name: 'Upload', exact: true }).click();
+    await expect(page.getByText('new.mp4')).toBeVisible();
+});
+
+test('theme choice is remembered', async ({ page }) => {
+    await page.goto('/');
+    const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+    const before = await theme();
+    await page.getByRole('button', { name: /^Switch to/ }).click();
+    await page.reload();
+    expect(await theme()).not.toBe(before);
+});
+
+for (const theme of ['dark', 'light'] as const) {
+    test(`accessible and nothing spills over, ${theme}`, async ({ page }) => {
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        for (const hash of ['', '#watch-0000000000000003']) {
+            await page.goto('about:blank');
+            await page.goto(`/${hash}`);
+            await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+            await expect(page.getByText('605 GB')).toBeVisible();
+            const { violations } = await new AxeBuilder({ page }).analyze();
+            expect(violations.map((v) => [v.id, v.nodes.map((n) => n.html.slice(0, 120))])).toEqual([]);
+            expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+        }
+    });
+}

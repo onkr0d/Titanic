@@ -1,7 +1,7 @@
 import { Slide, toast, ToastOptions } from 'react-toastify';
 
 const getCurrentTheme = (): 'light' | 'dark' => {
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
 };
 
 const getDefaultOptions = (): ToastOptions => ({
@@ -16,14 +16,6 @@ const getDefaultOptions = (): ToastOptions => ({
     transition: Slide,
     theme: getCurrentTheme(),
 });
-
-// Listen for theme changes
-if (typeof window !== 'undefined') {
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-        // Force a re-render of all toasts by dismissing them
-        toast.dismiss();
-    });
-}
 
 export const showToast = {
     success: (message: string, options?: ToastOptions) => {

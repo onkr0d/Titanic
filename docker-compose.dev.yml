@@ -13,8 +13,6 @@ services:
              python worker.py ffmpeg &
              python worker.py umbrel &
              python app.py"
-    ports:
-      - "6969:5000"
     volumes:
       # Mount source code for hot-reloading (Quart debug mode will use it)
       - ./backend:/app
@@ -24,9 +22,10 @@ services:
       - IS_DEV=${IS_DEV:-true}
       # Local-only: explicitly disable auth for the dev stack.
       - DEV_AUTH_BYPASS=${DEV_AUTH_BYPASS:-true}
-      # Published over the Docker bridge (6969:5000), so bind all interfaces.
+      # Caddy reaches it over the Docker bridge, so bind all interfaces.
       - HYPERCORN_BIND=0.0.0.0:5000
       - UMBREL_SERVER_URL=http://umbrel:3029
+      - PLAYBACK_KEY=${PLAYBACK_KEY:-local-development-only-playback-key}
       - FIREBASE_API_KEY=${FIREBASE_API_KEY}
       - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-dev}
       - SENTRY_DSN=${SENTRY_QUART_DSN}
@@ -42,6 +41,21 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+
+  # Same routes as production, so clips play locally
+  caddy:
+    image: caddy:2-alpine
+    container_name: titanic_caddy_dev
+    ports:
+      - "6969:8080"
+    environment:
+      - SITE_ADDRESS=http://:8080
+      - QUART_UPSTREAM=quart:5000
+      - UMBREL_UPSTREAM=umbrel:3029
+    volumes:
+      - ./backend/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+    networks:
+      - titanic_dev_network
 
   # Umbrel service with hot-reloading
   umbrel:
@@ -64,6 +78,7 @@ services:
       - SENTRY_TRACES_SAMPLE_RATE=${SENTRY_TRACES_SAMPLE_RATE}
       # Local-only: explicitly disable Firebase auth for the dev stack.
       - DEV_AUTH_BYPASS=${DEV_AUTH_BYPASS:-true}
+      - PLAYBACK_KEY=${PLAYBACK_KEY:-local-development-only-playback-key}
     volumes:
       # Mount source files for hot-reloading (cargo-watch will rebuild)
       - ./titanic/src:/app/src

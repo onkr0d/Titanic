@@ -19,7 +19,7 @@ docker compose -f docker-compose.dev.yml up -d --build
 It's important to note that the Umbrel server will need to compile first, so it won't be ready to service requests immediately.
 
 ### Services
-- **Backend API:** Accessible at `http://localhost:6969`
+- **Backend API and playback:** Accessible at `http://localhost:6969`, through Caddy as in production
 - **Umbrel Service:** Accessible at `http://localhost:3029`
 - **Hot-Reloading:** The Umbrel (Rust) service will automatically restart when you save changes to any file in `titanic/src/`.
 
@@ -38,6 +38,8 @@ firebase emulators:start
 ```
 
 The frontend will be available at `http://localhost:5173` and will connect to the backend services running in Docker.
+
+Run its tests with `bun run test` and `bun run e2e`. The browser tests use the production build, the security policy from `firebase.json` and a fake backend, so they need nothing else running.
 
 Now you can use the entire Titanic suite on your local machine.
 

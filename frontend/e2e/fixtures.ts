@@ -1,0 +1,115 @@
+import { readFileSync } from 'node:fs';
+import { test as base, type Page, type Route } from '@playwright/test';
+import type { PlayReport } from '../src/utils/api';
+import type { ApiClip } from '../src/utils/clips';
+
+export const API = 'https://compress.ivan.boston';
+const VIDEO = readFileSync(new URL('./clip.webm', import.meta.url));
+const THUMBNAIL = readFileSync(new URL('./thumb.jpg', import.meta.url));
+const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+
+const FOLDERS = ['', 'Minecraft', 'Minecraft/uncompressed', 'RV There Yet?', 'Subnautica'];
+
+export function clip(n: number, changes: Partial<ApiClip> = {}): ApiClip {
+    const id = n.toString(16).padStart(16, '0');
+    const folder = FOLDERS[n % FOLDERS.length];
+    const name = `clip number ${n}.mp4`;
+    return {
+        id, name, folder, path: folder ? `${folder}/${name}` : name,
+        size: (n + 1) * 5e7, modified: Date.now() / 1000 - n * 86400, duration: 40,
+        url: `/v/${id}.mp4?exp=1&sig=abc123`, download_url: `/v/${id}.mp4?exp=1&sig=abc123&dl=1`,
+        thumbnail_url: `/t/${id}.mp4?exp=1&sig=abc123`, ...changes,
+    };
+}
+
+export interface Backend {
+    clips: ApiClip[];
+    /** Answer the library with this status instead. */
+    libraryStatus: number;
+    /** Refuse this many video requests first. */
+    videoFailures: number;
+    libraryRequests: number;
+    plays: PlayReport[];
+    /** Everything sent to Sentry. */
+    sentry: string[];
+    /** Anything the browser refused or that threw. */
+    problems: string[];
+}
+
+function serveVideo(route: Route) {
+    const [, from, to] = route.request().headers().range?.match(/bytes=(\d+)-(\d*)/) ?? [];
+    const start = Number(from ?? 0);
+    const end = to ? Number(to) : VIDEO.length - 1;
+    return route.fulfill({
+        status: from ? 206 : 200,
+        headers: {
+            'content-type': 'video/webm', 'accept-ranges': 'bytes',
+            ...(from && { 'content-range': `bytes ${start}-${end}/${VIDEO.length}` }),
+        },
+        body: VIDEO.subarray(start, end + 1),
+    });
+}
+
+async function mockBackend(page: Page, backend: Backend) {
+    page.on('pageerror', (error) => backend.problems.push(error.message));
+    page.on('console', (message) => {
+        if (/Content Security Policy|Content-Security-Policy/.test(message.text())) backend.problems.push(message.text());
+    });
+
+    await page.addInitScript(() => {
+        if (origin === 'null') return; // about:blank
+        localStorage.setItem('firebase:authUser:e2e:[DEFAULT]', JSON.stringify({
+            uid: 'u', email: 'me@example.com', emailVerified: true, isAnonymous: false, providerData: [],
+            stsTokenManager: { refreshToken: 'r', accessToken: 'a', expirationTime: Date.now() + 36e5 },
+            createdAt: '1', lastLoginAt: '1', apiKey: 'e2e', appName: '[DEFAULT]',
+        }));
+    });
+    await page.route(/googleapis\.com|google\.com|gstatic\.com|recaptcha\.net/, (route) => {
+        const { hostname, pathname } = new URL(route.request().url());
+        if (hostname === 'apis.google.com') return route.abort(); // the sign-in popup, which phones load early
+        const json = pathname.endsWith('accounts:lookup') ? { users: [{ localId: 'u', email: 'me@example.com' }] }
+            : pathname.endsWith('exchangeDebugToken') ? { token: 'app-check', ttl: '3600s' } : null;
+        return json ? route.fulfill({ json, headers: CORS }) : route.fulfill({ body: '', headers: CORS });
+    });
+    await page.route(/sentry\.io/, (route) => {
+        backend.sentry.push(route.request().postDataBuffer()?.toString() ?? '');
+        return route.fulfill({ json: {}, headers: CORS });
+    });
+    await page.route(`${API}/**`, async (route) => {
+        const request = route.request();
+        const { pathname } = new URL(request.url());
+        if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+        if (pathname.startsWith('/v/')) {
+            return backend.videoFailures-- > 0 ? route.fulfill({ status: 403 }) : serveVideo(route);
+        }
+        if (pathname.startsWith('/t/')) return route.fulfill({ body: THUMBNAIL, contentType: 'image/jpeg' });
+        if (pathname === '/api/plays') {
+            backend.plays.push(request.postDataJSON());
+            return route.fulfill({ status: 204, headers: CORS });
+        }
+        if (pathname === '/api/library') {
+            backend.libraryRequests++;
+            return route.fulfill({ status: backend.libraryStatus, json: { clips: backend.clips }, headers: CORS });
+        }
+        const json = {
+            '/api/space': { total: 883 * 2 ** 30, used: 250 * 2 ** 30, free: 605 * 2 ** 30 },
+            '/api/folders': { folders: FOLDERS.filter((f) => f && !f.includes('/')) },
+            '/api/config': { default_folder: 'Subnautica', shareable: null },
+        }[pathname];
+        return route.fulfill({ status: json ? 200 : 404, json: json ?? {}, headers: CORS });
+    });
+}
+
+export const test = base.extend<{ backend: Backend }>({
+    backend: [async ({ page }, use) => {
+        const backend: Backend = {
+            clips: Array.from({ length: 70 }, (_, n) => clip(n)),
+            libraryStatus: 200, videoFailures: 0, libraryRequests: 0, plays: [], sentry: [], problems: [],
+        };
+        await mockBackend(page, backend);
+        await use(backend);
+        base.expect(backend.problems).toEqual([]);
+        base.expect(backend.sentry.filter((envelope) => envelope.includes('abc123')), 'link signatures sent to Sentry').toEqual([]);
+    }, { auto: true }],
+});
+export { expect } from '@playwright/test';

@@ -25,3 +25,8 @@ dist-ssr
 
 # Sentry Config File
 .env.sentry-build-plugin
+
+# Playwright
+dist-e2e
+test-results
+playwright-report

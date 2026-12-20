@@ -9,7 +9,7 @@ import { Library } from './library/Library';
 import { Meter } from './library/ui';
 import { Watch } from './library/Watch';
 
-const FileUploader = lazy(() => import('./FileUploader'));
+const Upload = lazy(() => import('./Upload'));
 
 const NAV = [['library', 'Library'], ['upload', 'Upload']] as const;
 const gigabytes = (bytes: number) => `${Math.round(bytes / 2 ** 30)} GB`;
@@ -98,8 +98,7 @@ export function Shell() {
                     {/* hidden rather than removed, so uploads keep their progress while you browse */}
                     {uploaderOpened && (
                         <div hidden={route.view !== 'upload'}>
-                            <h1 tabIndex={-1} className="text-3xl font-bold tracking-tight outline-none sm:text-4xl">Upload</h1>
-                            <Suspense fallback={<p role="status" className="mt-6 text-neutral-400">Loading…</p>}><FileUploader /></Suspense>
+                            <Suspense fallback={<p role="status" className="text-neutral-400">Loading…</p>}><Upload /></Suspense>
                         </div>
                     )}
                 </main>

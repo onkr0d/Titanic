@@ -33,7 +33,7 @@ Sentry.init({
 });
 
 /** For failures we handle in the page. A phone losing signal isn't one worth reporting. */
-export function report(error: unknown, area: 'library' | 'player' | 'plays', extra?: Record<string, unknown>) {
+export function report(error: unknown, area: 'library' | 'player' | 'plays' | 'upload', extra?: Record<string, unknown>) {
   if (!navigator.onLine) return;
   Sentry.captureException(error, { tags: { area }, extra });
 }

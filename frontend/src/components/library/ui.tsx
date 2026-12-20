@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
+import type { SwitchProps } from 'extruded/react';
 import { Download, Film } from 'lucide-react';
-import { cx, KeyLink } from 'extruded/react';
+import { cx, KeyLink, Switch } from 'extruded/react';
 import { trackDownload } from '../../utils/plays';
 import type { Clip } from '../../utils/clips';
 import { LINK } from './classes';
@@ -11,6 +12,18 @@ export function Meter({ value, max, label, valueText }: { value: number; max: nu
             className="well h-2.5 w-full overflow-hidden rounded-full">
             <div className="fill h-full rounded-full bg-accent" style={{ width: `${(value / max) * 100}%` }} />
         </div>
+    );
+}
+
+export function SwitchRow({ id, hint, children, ...rest }: SwitchProps & { id: string; hint: string; children: ReactNode }) {
+    return (
+        <label htmlFor={id} className="flex min-h-11 cursor-pointer items-center justify-between gap-4">
+            <span className="text-sm">
+                <span className="block font-semibold text-neutral-300">{children}</span>
+                <span id={`${id}-hint`} className="text-neutral-500">{hint}</span>
+            </span>
+            <Switch id={id} aria-describedby={`${id}-hint`} {...rest} />
+        </label>
     );
 }
 

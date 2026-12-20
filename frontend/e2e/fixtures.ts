@@ -30,10 +30,30 @@ export interface Backend {
     videoFailures: number;
     libraryRequests: number;
     plays: PlayReport[];
+    /** Each upload's form fields, with the file as its name and size. */
+    uploads: Record<string, string>[];
+    /** Refuse this many uploads first, with this message. */
+    uploadFailures: number;
+    /** Hold each upload back until this resolves, to see it in progress. */
+    uploadGate: Promise<void> | null;
+    foldersStatus: number;
     /** Everything sent to Sentry. */
     sentry: string[];
     /** Anything the browser refused or that threw. */
     problems: string[];
+}
+
+function fields(body: Buffer, contentType: string) {
+    const boundary = contentType.split('boundary=')[1];
+    const result: Record<string, string> = {};
+    for (const part of body.toString('latin1').split(`--${boundary}`)) {
+        const name = part.match(/name="([^"]+)"/)?.[1];
+        if (!name) continue;
+        const file = part.match(/filename="([^"]*)"/)?.[1];
+        const value = part.slice(part.indexOf('\r\n\r\n') + 4, -2);
+        result[name] = file !== undefined ? `${file} (${value.length} bytes)` : value;
+    }
+    return result;
 }
 
 function serveVideo(route: Route) {
@@ -87,6 +107,15 @@ async function mockBackend(page: Page, backend: Backend) {
             backend.plays.push(request.postDataJSON());
             return route.fulfill({ status: 204, headers: CORS });
         }
+        if (pathname === '/api/upload') {
+            await backend.uploadGate;
+            if (backend.uploadFailures-- > 0) return route.fulfill({ status: 400, json: { error: 'Invalid folder name' }, headers: CORS });
+            backend.uploads.push(fields(request.postDataBuffer()!, request.headers()['content-type']));
+            return route.fulfill({ json: { message: 'ok' }, headers: CORS });
+        }
+        if (pathname === '/api/folders' && backend.foldersStatus !== 200) {
+            return route.fulfill({ status: backend.foldersStatus, json: {}, headers: CORS });
+        }
         if (pathname === '/api/library') {
             backend.libraryRequests++;
             return route.fulfill({ status: backend.libraryStatus, json: { clips: backend.clips }, headers: CORS });
@@ -94,7 +123,10 @@ async function mockBackend(page: Page, backend: Backend) {
         const json = {
             '/api/space': { total: 883 * 2 ** 30, used: 250 * 2 ** 30, free: 605 * 2 ** 30 },
             '/api/folders': { folders: FOLDERS.filter((f) => f && !f.includes('/')) },
-            '/api/config': { default_folder: 'Subnautica', shareable: null },
+            '/api/config': {
+                default_folder: 'Subnautica',
+                shareable: { audio_kbps: 128, size_margin: 0.95, min_video_kbps: 60, max_target_mb: 2000, skip_if_under: true, supports_only: true },
+            },
         }[pathname];
         return route.fulfill({ status: json ? 200 : 404, json: json ?? {}, headers: CORS });
     });
@@ -104,7 +136,7 @@ export const test = base.extend<{ backend: Backend }>({
     backend: [async ({ page }, use) => {
         const backend: Backend = {
             clips: Array.from({ length: 70 }, (_, n) => clip(n)),
-            libraryStatus: 200, videoFailures: 0, libraryRequests: 0, plays: [], sentry: [], problems: [],
+            libraryStatus: 200, videoFailures: 0, libraryRequests: 0, plays: [], uploads: [], uploadFailures: 0, uploadGate: null, foldersStatus: 200, sentry: [], problems: [],
         };
         await mockBackend(page, backend);
         await use(backend);

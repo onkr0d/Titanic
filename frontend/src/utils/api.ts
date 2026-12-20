@@ -11,6 +11,7 @@ const API_BASE_URL = API_ORIGIN + '/api';
 export interface UploadResponse {
     success: boolean;
     error?: string;
+    cause?: unknown;
 }
 
 export interface HealthCheckResponse {
@@ -190,9 +191,12 @@ export const uploadVideo = async (
 
         return { success: true };
     } catch (error) {
+        // The server's explanation, such as an invalid folder name, beats axios's status line.
+        const reason = axios.isAxiosError(error) ? error.response?.data?.error : undefined;
         return {
             success: false,
-            error: error instanceof Error ? error.message : 'Upload failed'
+            error: reason ?? (error instanceof Error ? error.message : 'Upload failed'),
+            cause: error,
         };
     }
 };

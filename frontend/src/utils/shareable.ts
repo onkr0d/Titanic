@@ -88,11 +88,11 @@ export function predictQuality(targetMb: number, meta?: VideoMeta, fileSizeBytes
 }
 
 export const VERDICT_COPY: Record<QualityVerdict, { dot: string; text: string }> = {
-    good: { dot: 'bg-green-500', text: 'Should look great' },
-    ok: { dot: 'bg-yellow-500', text: 'Watchable, some quality loss' },
-    rough: { dot: 'bg-red-500', text: 'Will look rough — try a bigger size' },
-    fits: { dot: 'bg-blue-500', text: 'Already under the cap — no extra copy will be made' },
-    unknown: { dot: 'bg-gray-400', text: "Can't predict quality" },
+    good: { dot: 'bg-approve', text: 'Should look great' },
+    ok: { dot: 'bg-warn', text: 'Watchable, some quality loss' },
+    rough: { dot: 'bg-reject', text: 'Will look rough. Try a bigger size' },
+    fits: { dot: 'bg-accent', text: 'Already under the cap, so no extra copy' },
+    unknown: { dot: 'bg-neutral-500', text: "Can't predict quality" },
 };
 
 const FPS_CHUNK_BYTES = 1 << 20;

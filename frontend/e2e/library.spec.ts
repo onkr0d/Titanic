@@ -172,16 +172,6 @@ test('downloads are links to the real file and are counted', async ({ page, back
     await expect.poll(() => backend.plays).toMatchObject([{ clip_id: clip(1).id, downloaded: true, watched: 0 }]);
 });
 
-test('an upload survives browsing the library', async ({ page }) => {
-    await page.goto('/#upload');
-    await page.locator('input[type=file]').setInputFiles({ name: 'new.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(9) });
-    await expect(page.getByText('new.mp4')).toBeVisible();
-    await page.getByRole('link', { name: 'Library', exact: true }).click();
-    await expect(page.getByText('new.mp4')).toBeHidden();
-    await page.getByRole('link', { name: 'Upload', exact: true }).click();
-    await expect(page.getByText('new.mp4')).toBeVisible();
-});
-
 test('theme choice is remembered', async ({ page }) => {
     await page.goto('/');
     const theme = () => page.evaluate(() => document.documentElement.dataset.theme);

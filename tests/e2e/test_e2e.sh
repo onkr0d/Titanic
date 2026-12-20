@@ -160,6 +160,13 @@ docker exec titanic_test_quart python -c "import worker" > /dev/null 2>&1 \
     && pass "worker.py starts with Sentry enabled" \
     || fail "worker.py import" "crashed with SENTRY_RQ_DSN set"
 
+# The real audio step, with this image's ffmpeg
+if output=$(docker exec -i titanic_test_quart python - < "$SCRIPT_DIR/audio_mix.py" 2>/dev/null); then
+    pass "mic and game audio are mixed at every clip length"
+else
+    fail "audio mix" "$output"
+fi
+
 # /api/health (authenticated — IS_DEV bypasses token check)
 status=$(curl -s -o /dev/null -w "%{http_code}" "$QUART_URL/api/health")
 [ "$status" = "200" ] && pass "GET /api/health → 200" || fail "GET /api/health" "got $status"

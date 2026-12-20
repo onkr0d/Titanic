@@ -1,5 +1,7 @@
+# Pinned: 3.25 brings ffmpeg 9.1, whose noise removal corrupts or crashes on many clip lengths.
+# tests/e2e covers it, so try again when bumping.
 # Builder Stage 
-FROM python:3.14-alpine AS builder
+FROM python:3.14-alpine3.24 AS builder
 
 # Set working dir for building
 WORKDIR /app
@@ -29,7 +31,7 @@ COPY jobs/ jobs/
 
 
 # Runtime Stage 
-FROM python:3.14-alpine AS runtime
+FROM python:3.14-alpine3.24 AS runtime
 WORKDIR /app
 
 # Upgrade base image packages first so security fixes land without waiting for a new python tag

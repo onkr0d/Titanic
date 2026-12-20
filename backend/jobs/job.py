@@ -3,8 +3,10 @@ import json
 import logging
 import os
 import random
+import re
 import shutil
 import subprocess
+import tempfile
 import time
 
 import ffmpeg
@@ -186,213 +188,192 @@ def get_audio_streams(input_file: str) -> list:
         return []
 
 
-def process_audio_with_rnnoise(input_file: str, output_file: str) -> str:
-    """
-    Build a new DEFAULT mix from system (0:a:0) + mic (0:a:1 denoised),
-    run EBU R128 (loudnorm) TWO-PASS on the mixed track,
-    and keep both originals untouched. Video is copied.
+def process_audio_with_rnnoise(input_file: str, output_file: str) -> str | None:
+    """Put a mix of the system and mic tracks first, so players that only play
+    the default track include the mic. None if there was nothing to mix or it failed.
     """
     try:
-        audio_streams = get_audio_streams(input_file)
-        if not audio_streams:
-            logger.warning("No audio streams; skipping audio processing")
-            return None
-
         # We expect exactly two inputs from NVIDIA Instant Replay: 0:a:0 system, 0:a:1 mic.
-        if len(audio_streams) < 2:
+        if len(get_audio_streams(input_file) or []) < 2:
             logger.warning("Fewer than 2 audio streams; skipping audio mixing")
             return None
 
-        # Check if RNNoise is enabled via environment variable
-        enable_rnnoise = os.environ.get("ENABLE_RNNOISE", "false").lower() == "true"
-        rnnoise_model = "/app/models/rnnoise-model.rnnn"
-        have_model = os.path.exists(rnnoise_model)
-
-        # Determine mic processing filter
-        if enable_rnnoise and have_model:
-            logger.info(
-                "RNNoise enabled - applying denoising to mic track before mixing"
-            )
-            mic_filter = f"arnndn=m={rnnoise_model},aformat=channel_layouts=stereo"
-        else:
-            if enable_rnnoise and not have_model:
-                logger.warning(
-                    "RNNoise enabled but model not found at %s; using raw mic",
-                    rnnoise_model,
-                )
+        attempts = [("mic", "")]
+        if os.environ.get("ENABLE_RNNOISE", "false").lower() == "true":
+            rnnoise_model = "/app/models/rnnoise-model.rnnn"
+            if os.path.exists(rnnoise_model):
+                attempts.insert(0, ("denoised mic", f"arnndn=m={rnnoise_model},"))
             else:
-                logger.info("RNNoise disabled - mixing raw mic with system audio")
-            # Pass mic through without denoising, but ensure stereo
-            mic_filter = "aformat=channel_layouts=stereo"
+                logger.warning("RNNoise model not found at %s; using raw mic", rnnoise_model)
+    except Exception:
+        logger.exception("Audio processing couldn't start")
+        return None
 
-        # ---- Pass 0: create a temp file with the MIX ONLY (to measure loudness) ----
-        # We'll generate the mixed track (system + denoised mic) to a temporary AAC file (no originals yet)
-        import tempfile
-
-        temp_dir = tempfile.gettempdir()
-        mix_wav = os.path.join(temp_dir, "titanic_mix_for_measure.wav")
-
-        # Filter graph: denoise mic -> mix with system
-        filter_complex = (
-            f"[0:a:1]{mic_filter}[mic];"
-            f"[0:a:0][mic]amix=inputs=2:duration=longest:normalize=0,aformat=channel_layouts=stereo[a_mix]"  # keep headroom; no auto 1/n scaling
-        )
-
-        cmd_mix = [
-            "ffmpeg",
-            "-y",
-            "-i",
-            input_file,
-            "-filter_complex",
-            filter_complex,
-            "-map",
-            "[a_mix]",
-            "-c:a",
-            "pcm_s16le",  # PCM for accurate measurement
-            mix_wav,
-        ]
-        logger.debug("FFmpeg (build mix for measurement): %s", " ".join(cmd_mix))
-        subprocess.run(cmd_mix, capture_output=True, text=True, check=True)
-
-        # ---- Pass 1 (measure): EBU R128 on the mixed track (no output media, print JSON) ----
-        # Typical streaming targets: I=-16, TP=-1.5, LRA=11 (tweak to taste).
-        # We measure first to get accurate correction values.
-        measure_cmd = [
-            "ffmpeg",
-            "-hide_banner",
-            "-nostats",
-            "-i",
-            mix_wav,
-            "-af",
-            "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json",
-            "-f",
-            "null",
-            "-",  # no file written; stats to stderr
-        ]
-        logger.debug("FFmpeg (loudnorm measure): %s", " ".join(measure_cmd))
-        measure_run = subprocess.run(
-            measure_cmd, capture_output=True, text=True, check=True
-        )
-        # loudnorm stats print to stderr; parse JSON block:
-        import json
-        import re
-
-        stderr_output = measure_run.stderr
-        logger.debug(
-            "FFmpeg loudnorm stderr length: %d chars",
-            len(stderr_output) if stderr_output else 0,
-        )
-
-        # Find JSON block containing loudnorm measurements
-        # The JSON has keys like input_i, input_tp, etc. - find the block containing these
-        json_match = None
-        for m in re.finditer(r"\{[^{}]+\}", stderr_output):
-            candidate = m.group(0)
-            if '"input_i"' in candidate and '"input_tp"' in candidate:
-                json_match = candidate
-                break
-
-        if not json_match:
-            logger.error(
-                "Failed to capture loudnorm measurement JSON. Stderr tail: %s",
-                stderr_output[-1000:] if stderr_output else "(empty)",
-            )
-            return None
-
-        logger.debug("Found loudnorm JSON: %s", json_match[:200])
-        stats = json.loads(json_match)
-
-        # ---- Pass 2 (apply): rebuild full file with 3 tracks, loudnorm on the MIX ONLY ----
-        # We’ll redo the mix and apply loudnorm with measured_* values,
-        # then include raw system & raw mic as separate tracks.
-        # Keep video copied, set dispositions & metadata.
-        ln = (
-            f"loudnorm=I=-16:TP=-1.5:LRA=11:"
-            f"measured_I={stats['input_i']}:measured_TP={stats['input_tp']}:"
-            f"measured_LRA={stats['input_lra']}:measured_thresh={stats['input_thresh']}:"
-            f"offset={stats['target_offset']}:linear=true:print_format=summary"
-        )
-
-        filter_complex_full = (
-            f"[0:a:1]{mic_filter}[mic];"
-            f"[0:a:0][mic]amix=inputs=2:duration=longest:normalize=0,aformat=channel_layouts=stereo[a_mix_raw];"
-            f"[a_mix_raw]{ln}[a_mix]"
-        )
-
-        # Set metadata title based on whether RNNoise was applied
-        mic_description = "denoised mic" if (enable_rnnoise and have_model) else "mic"
-
-        cmd = [
-            "ffmpeg",
-            "-y",
-            "-i",
-            input_file,
-            "-filter_complex",
-            filter_complex_full,
-            # Video passthrough
-            "-map",
-            "0:v:0",
-            "-c:v",
-            "copy",
-            # 1) NEW default loudness-normalized mixed track
-            "-map",
-            "[a_mix]",
-            "-c:a:0",
-            "aac",
-            "-b:a:0",
-            "256k",
-            "-metadata:s:a:0",
-            f"title=Default mix (system + {mic_description}, EBU R128)",
-            "-metadata:s:a:0",
-            "language=eng",
-            "-disposition:a:0",
-            "default",
-            # 2) System only (raw) — optional map (won't fail if absent)
-            "-map",
-            "0:a:0?",
-            "-c:a:1",
-            "copy",
-            "-metadata:s:a:1",
-            "title=System only (raw)",
-            "-metadata:s:a:1",
-            "language=eng",
-            "-disposition:a:1",
-            "0",
-            # 3) Mic only (raw)
-            "-map",
-            "0:a:1?",
-            "-c:a:2",
-            "copy",
-            "-metadata:s:a:2",
-            "title=Mic only (raw)",
-            "-metadata:s:a:2",
-            "language=eng",
-            "-disposition:a:2",
-            "0",
-            "-movflags",
-            "+faststart",
-            output_file,
-        ]
-
-        logger.debug("FFmpeg (final build w/ loudnorm): %s", " ".join(cmd))
-        subprocess.run(cmd, capture_output=True, text=True, check=True)
-        logger.info("Audio processing complete: %s", output_file)
-
-        # cleanup temp
+    # A noisy mic beats a missing one, so noise removal failing isn't the end.
+    for mic_description, mic_filter in attempts:
         try:
-            os.remove(mix_wav)
-        except Exception:
-            pass
+            _mix_audio(input_file, output_file, mic_filter, mic_description)
+            logger.info("Audio processing complete: %s", output_file)
+            return output_file
+        except Exception as e:
+            stderr = getattr(e, "stderr", None) or str(e)
+            logger.error(
+                "Audio mix with %s failed (exit %s)",
+                mic_description,
+                getattr(e, "returncode", None),
+                extra={"stderr": stderr[-2000:], "input_file": os.path.basename(input_file)},
+            )
+            remove_quietly(output_file)
+    return None
 
-        return output_file
 
-    except subprocess.CalledProcessError as e:
-        logger.error("Audio processing failed: %s", e)
-        logger.error("stderr: %s", e.stderr)
-        return None
-    except Exception as e:
-        logger.error("Unexpected error during audio processing: %s", e)
-        return None
+def _mix_audio(input_file: str, output_file: str, mic_filter: str, mic_description: str):
+    """
+    Build a new DEFAULT mix from system (0:a:0) + mic (0:a:1, through mic_filter),
+    run EBU R128 (loudnorm) TWO-PASS on the mixed track,
+    and keep both originals untouched. Video is copied. Raises if ffmpeg fails.
+    """
+    mic_filter += "aformat=channel_layouts=stereo"
+
+    # ---- Pass 0: create a temp file with the MIX ONLY (to measure loudness) ----
+    # We'll generate the mixed track (system + denoised mic) to a temporary AAC file (no originals yet)
+    mix_wav = os.path.join(tempfile.gettempdir(), "titanic_mix_for_measure.wav")
+
+    # Filter graph: denoise mic -> mix with system
+    filter_complex = (
+        f"[0:a:1]{mic_filter}[mic];"
+        f"[0:a:0][mic]amix=inputs=2:duration=longest:normalize=0,aformat=channel_layouts=stereo[a_mix]"  # keep headroom; no auto 1/n scaling
+    )
+
+    cmd_mix = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        input_file,
+        "-filter_complex",
+        filter_complex,
+        "-map",
+        "[a_mix]",
+        "-c:a",
+        "pcm_s16le",  # PCM for accurate measurement
+        mix_wav,
+    ]
+    logger.debug("FFmpeg (build mix for measurement): %s", " ".join(cmd_mix))
+    subprocess.run(cmd_mix, capture_output=True, text=True, check=True)
+
+    # ---- Pass 1 (measure): EBU R128 on the mixed track (no output media, print JSON) ----
+    # Typical streaming targets: I=-16, TP=-1.5, LRA=11 (tweak to taste).
+    # We measure first to get accurate correction values.
+    measure_cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostats",
+        "-i",
+        mix_wav,
+        "-af",
+        "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json",
+        "-f",
+        "null",
+        "-",  # no file written; stats to stderr
+    ]
+    logger.debug("FFmpeg (loudnorm measure): %s", " ".join(measure_cmd))
+    measure_run = subprocess.run(
+        measure_cmd, capture_output=True, text=True, check=True
+    )
+    remove_quietly(mix_wav)
+    # loudnorm stats print to stderr; parse JSON block:
+    stderr_output = measure_run.stderr
+    logger.debug(
+        "FFmpeg loudnorm stderr length: %d chars",
+        len(stderr_output) if stderr_output else 0,
+    )
+
+    # Find JSON block containing loudnorm measurements
+    # The JSON has keys like input_i, input_tp, etc. - find the block containing these
+    json_match = None
+    for m in re.finditer(r"\{[^{}]+\}", stderr_output):
+        candidate = m.group(0)
+        if '"input_i"' in candidate and '"input_tp"' in candidate:
+            json_match = candidate
+            break
+
+    if not json_match:
+        raise RuntimeError(f"No loudnorm measurement in: {(stderr_output or '')[-1000:]}")
+
+    logger.debug("Found loudnorm JSON: %s", json_match[:200])
+    stats = json.loads(json_match)
+
+    # ---- Pass 2 (apply): rebuild full file with 3 tracks, loudnorm on the MIX ONLY ----
+    # We’ll redo the mix and apply loudnorm with measured_* values,
+    # then include raw system & raw mic as separate tracks.
+    # Keep video copied, set dispositions & metadata.
+    ln = (
+        f"loudnorm=I=-16:TP=-1.5:LRA=11:"
+        f"measured_I={stats['input_i']}:measured_TP={stats['input_tp']}:"
+        f"measured_LRA={stats['input_lra']}:measured_thresh={stats['input_thresh']}:"
+        f"offset={stats['target_offset']}:linear=true:print_format=summary"
+    )
+
+    filter_complex_full = (
+        f"[0:a:1]{mic_filter}[mic];"
+        f"[0:a:0][mic]amix=inputs=2:duration=longest:normalize=0,aformat=channel_layouts=stereo[a_mix_raw];"
+        f"[a_mix_raw]{ln}[a_mix]"
+    )
+
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        input_file,
+        "-filter_complex",
+        filter_complex_full,
+        # Video passthrough
+        "-map",
+        "0:v:0",
+        "-c:v",
+        "copy",
+        # 1) NEW default loudness-normalized mixed track
+        "-map",
+        "[a_mix]",
+        "-c:a:0",
+        "aac",
+        "-b:a:0",
+        "256k",
+        "-metadata:s:a:0",
+        f"title=Default mix (system + {mic_description}, EBU R128)",
+        "-metadata:s:a:0",
+        "language=eng",
+        "-disposition:a:0",
+        "default",
+        # 2) System only (raw) — optional map (won't fail if absent)
+        "-map",
+        "0:a:0?",
+        "-c:a:1",
+        "copy",
+        "-metadata:s:a:1",
+        "title=System only (raw)",
+        "-metadata:s:a:1",
+        "language=eng",
+        "-disposition:a:1",
+        "0",
+        # 3) Mic only (raw)
+        "-map",
+        "0:a:1?",
+        "-c:a:2",
+        "copy",
+        "-metadata:s:a:2",
+        "title=Mic only (raw)",
+        "-metadata:s:a:2",
+        "language=eng",
+        "-disposition:a:2",
+        "0",
+        "-movflags",
+        "+faststart",
+        output_file,
+    ]
+
+    logger.debug("FFmpeg (final build w/ loudnorm): %s", " ".join(cmd))
+    subprocess.run(cmd, capture_output=True, text=True, check=True)
 
 
 def is_h265_video(input_file: str, codec: str | None = None) -> bool:

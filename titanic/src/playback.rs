@@ -5,7 +5,7 @@ use axum::{
     Json,
     body::Body,
     extract::{Path as UrlPath, Query, Request, State},
-    http::{HeaderValue, header},
+    http::{HeaderMap, HeaderValue, header},
     response::Response,
 };
 use hmac::{Hmac, KeyInit, Mac};
@@ -103,18 +103,39 @@ pub struct LinkQuery {
     dl: Option<String>,
 }
 
-fn verify(state: &AppState, url_path: &str, link: &LinkQuery) -> Result<(), AppError> {
+/// Accepts a Firebase login, or `Authorization: Signed {exp}:{sig}` from the VPS's
+/// unattended jobs, which have no user to log in as.
+pub async fn authorize(
+    state: &AppState,
+    headers: &HeaderMap,
+    url_path: &str,
+) -> Result<(), AppError> {
+    let signed = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok()?.strip_prefix("Signed "));
+    let Some(signed) = signed else {
+        state.auth.verify_token(headers).await?;
+        return Ok(());
+    };
+    let (exp, sig) = signed
+        .split_once(':')
+        .and_then(|(exp, sig)| Some((exp.parse().ok()?, sig)))
+        .ok_or_else(|| AppError::Forbidden("Malformed signature".into()))?;
+    verify(state, url_path, exp, sig)
+}
+
+fn verify(state: &AppState, url_path: &str, exp: i64, sig: &str) -> Result<(), AppError> {
     // Reported once at startup.
     let key = state
         .playback_key
         .as_ref()
         .ok_or_else(|| AppError::Unavailable("Playback is not configured".into()))?;
 
-    if !key.matches(url_path, link.exp, &link.sig) {
+    if !key.matches(url_path, exp, sig) {
         report_bad_signature(url_path);
         return Err(AppError::Forbidden("Invalid link".into()));
     }
-    if link.exp < chrono::Utc::now().timestamp() {
+    if exp < chrono::Utc::now().timestamp() {
         return Err(AppError::Forbidden("Link expired".into()));
     }
     Ok(())
@@ -144,7 +165,7 @@ pub async fn serve_clip(
     Query(link): Query<LinkQuery>,
     request: Request,
 ) -> Result<Response, AppError> {
-    verify(&state, &format!("/v/{path}"), &link)?;
+    verify(&state, &format!("/v/{path}"), link.exp, &link.sig)?;
 
     let file = library::resolve_clip(&state.uploader.clips_dir(), &path)
         .await
@@ -167,7 +188,7 @@ pub async fn serve_thumbnail(
     Query(link): Query<LinkQuery>,
     request: Request,
 ) -> Result<Response, AppError> {
-    verify(&state, &format!("/t/{path}"), &link)?;
+    verify(&state, &format!("/t/{path}"), link.exp, &link.sig)?;
 
     let file = library::thumbnail_path(&state.data_dir, &path);
     if !tokio::fs::try_exists(&file).await.unwrap_or(false) {

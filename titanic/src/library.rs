@@ -17,7 +17,7 @@ use std::time::UNIX_EPOCH;
 use tracing::error;
 
 use crate::error::AppError;
-use crate::{AppState, is_valid_video_file};
+use crate::{AppState, is_valid_video_file, playback};
 
 pub const MAX_THUMBNAIL_BYTES: usize = 2 * 1024 * 1024;
 
@@ -53,7 +53,7 @@ pub async fn list_clips(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<LibraryResponse>, AppError> {
-    state.auth.verify_token(&headers).await?;
+    playback::authorize(&state, &headers, "/api/library").await?;
 
     let scan_state = state.clone();
     let scan = tokio::task::spawn_blocking(move || {
@@ -327,7 +327,7 @@ pub async fn put_thumbnail(
     headers: HeaderMap,
     jpeg: Bytes,
 ) -> Result<StatusCode, AppError> {
-    state.auth.verify_token(&headers).await?;
+    playback::authorize(&state, &headers, &format!("/api/thumbnail/{path}")).await?;
     resolve_clip(&state.uploader.clips_dir(), &path).await?;
     set_thumbnail(&state.data_dir, &path, Some(&jpeg)).await?;
     Ok(StatusCode::NO_CONTENT)

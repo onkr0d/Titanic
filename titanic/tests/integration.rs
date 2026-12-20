@@ -557,3 +557,34 @@ async fn playback_key_is_only_on_the_private_listener() {
     assert_eq!(get_uri(&public, "/api/playback-key").await.status, StatusCode::NOT_FOUND);
     assert_eq!(get_uri(&private, "/api/playback-key").await.json()["key"], PLAYBACK_KEY);
 }
+
+#[tokio::test]
+async fn the_vps_can_sign_its_own_requests() {
+    let (app, _private, tmp) = test_apps(false);
+    std::fs::create_dir_all(tmp.path().join("media/Clips")).unwrap();
+    std::fs::write(tmp.path().join("media/Clips/a b.mp4"), b"x").unwrap();
+    let key = titanic::playback::PlaybackKey::new(PLAYBACK_KEY).unwrap();
+    let signed = |path: &str, expires_in: i64| {
+        let exp = chrono::Utc::now().timestamp() + expires_in;
+        format!("Signed {exp}:{}", key.sign(path, exp))
+    };
+    let put = "/api/thumbnail/a b.mp4";
+
+    for (method, uri, auth, expected) in [
+        (Method::GET, "/api/library", signed("/api/library", 60), StatusCode::OK),
+        (Method::PUT, "/api/thumbnail/a%20b.mp4", signed(put, 60), StatusCode::NO_CONTENT),
+        (Method::GET, "/api/library", signed("/api/library", -60), StatusCode::FORBIDDEN),
+        // A link for viewing a thumbnail must not allow replacing it.
+        (Method::PUT, "/api/thumbnail/a%20b.mp4", signed("/t/a b.mp4", 60), StatusCode::FORBIDDEN),
+        (Method::GET, "/api/library", "Signed nonsense".into(), StatusCode::FORBIDDEN),
+        (Method::GET, "/api/space", signed("/api/space", 60), StatusCode::UNAUTHORIZED),
+    ] {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, auth)
+            .body(Body::from(JPEG))
+            .unwrap();
+        assert_eq!(send(&app, request).await.status, expected, "{uri}");
+    }
+}

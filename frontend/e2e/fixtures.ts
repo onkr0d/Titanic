@@ -65,10 +65,10 @@ async function mockBackend(page: Page, backend: Backend) {
         }));
     });
     await page.route(/googleapis\.com|google\.com|gstatic\.com|recaptcha\.net/, (route) => {
-        const url = route.request().url();
-        if (url.includes('apis.google.com')) return route.abort(); // the sign-in popup, which phones load early
-        const json = url.includes('accounts:lookup') ? { users: [{ localId: 'u', email: 'me@example.com' }] }
-            : url.includes('exchangeDebugToken') ? { token: 'app-check', ttl: '3600s' } : null;
+        const { hostname, pathname } = new URL(route.request().url());
+        if (hostname === 'apis.google.com') return route.abort(); // the sign-in popup, which phones load early
+        const json = pathname.endsWith('accounts:lookup') ? { users: [{ localId: 'u', email: 'me@example.com' }] }
+            : pathname.endsWith('exchangeDebugToken') ? { token: 'app-check', ttl: '3600s' } : null;
         return json ? route.fulfill({ json, headers: CORS }) : route.fulfill({ body: '', headers: CORS });
     });
     await page.route(/sentry\.io/, (route) => {

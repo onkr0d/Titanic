@@ -41,6 +41,7 @@ test('search, folders and sorting', async ({ page }) => {
 test('coming back keeps filters, focus and scroll position', async ({ page }) => {
     await page.goto('/');
     await page.getByLabel('Sort by').selectOption('name');
+    await expect(page.getByRole('region', { name: 'All clips' })).toBeVisible(); // re-sorted
     const link = card(page, 40);
     await link.scrollIntoViewIfNeeded();
     const top = () => link.evaluate((e) => e.getBoundingClientRect().top);

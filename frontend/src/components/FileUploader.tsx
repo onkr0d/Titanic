@@ -351,7 +351,7 @@ const FileUploader = () => {
                                                                 <DropdownMenuItem
                                                                     key={folderName}
                                                                     onClick={() => setFileFolder(id, folderName)}
-                                                                    className={folder === folderName ? "bg-accent" : ""}
+                                                                    className={folder === folderName ? "bg-neutral-800" : ""}
                                                                 >
                                                                     {folderName}
                                                                 </DropdownMenuItem>
@@ -413,7 +413,7 @@ const FileUploader = () => {
                                                         <DropdownMenuContent align="start" className="w-48">
                                                             <DropdownMenuItem
                                                                 onClick={() => setFileTargetSize(id, undefined)}
-                                                                className={!targetSizeMb ? "bg-accent" : ""}
+                                                                className={!targetSizeMb ? "bg-neutral-800" : ""}
                                                             >
                                                                 Full quality (no cap)
                                                             </DropdownMenuItem>
@@ -423,7 +423,7 @@ const FileUploader = () => {
                                                                     <DropdownMenuItem
                                                                         key={tier.mb}
                                                                         onClick={() => setFileTargetSize(id, tier.mb)}
-                                                                        className={`flex items-center justify-between ${targetSizeMb === tier.mb ? "bg-accent" : ""}`}
+                                                                        className={`flex items-center justify-between ${targetSizeMb === tier.mb ? "bg-neutral-800" : ""}`}
                                                                     >
                                                                         <span className="flex items-center gap-2">
                                                                             <span className={`w-2 h-2 rounded-full ${VERDICT_COPY[verdict].dot}`} />

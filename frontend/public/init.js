@@ -3,10 +3,12 @@ if (window.location.hostname === 'localhost' || window.location.hostname === '12
   self.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
 }
 
-// Check for dark mode preference before the page loads
-if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
-  document.documentElement.classList.add('dark');
-  document.documentElement.style.backgroundColor = '#111827'; // dark:bg-gray-900
-} else {
-  document.documentElement.style.backgroundColor = '#ffffff'; // bg-white
-}
+// Set the theme before the first paint; extruded's useTheme takes over from here
+(function () {
+  let theme;
+  try { theme = localStorage.getItem('theme'); } catch { /* storage denied */ }
+  if (theme !== 'light' && theme !== 'dark') {
+    theme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  }
+  document.documentElement.setAttribute('data-theme', theme);
+})();

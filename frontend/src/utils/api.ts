@@ -1,11 +1,12 @@
-import { getAuth } from 'firebase/auth';
 import axios from 'axios';
 import { getToken } from "firebase/app-check";
-import { appCheck } from '../App';
+import { appCheck, auth } from '../firebase';
+import { toClip, type ApiClip, type Clip } from './clips';
 import type { ShareableConfig } from './shareable';
 
 // if in dev, use the emulator
-const API_BASE_URL = (import.meta.env.DEV ? 'http://localhost:6969' : 'https://compress.ivan.boston') + '/api';
+const API_ORIGIN = import.meta.env.DEV ? 'http://localhost:6969' : 'https://compress.ivan.boston';
+const API_BASE_URL = API_ORIGIN + '/api';
 
 export interface UploadResponse {
     success: boolean;
@@ -38,7 +39,7 @@ export interface UploadProgress {
 }
 
 async function authHeaders(): Promise<Record<string, string>> {
-    const user = getAuth().currentUser;
+    const user = auth.currentUser;
     if (!user) throw new Error('User not authenticated');
     const idToken = await user.getIdToken(/* forceRefresh */ false);
     const { token: appCheckToken } = await getToken(appCheck);
@@ -80,6 +81,41 @@ export const getDiskSpace = async (): Promise<DiskSpaceInfo | null> => {
     } catch (error) {
         console.error('Error fetching disk space:', error);
         return null;
+    }
+};
+
+export const getLibrary = async (): Promise<Clip[]> => {
+    const response = await fetch(`${API_BASE_URL}/library`, { headers: await authHeaders() });
+    if (!response.ok) {
+        throw new Error(`Failed to fetch library (HTTP ${response.status})`);
+    }
+    const { clips }: { clips: ApiClip[] } = await response.json();
+    return clips.map((clip) => toClip(clip, API_ORIGIN));
+};
+
+/** One viewing. Resent with running totals, so the last report wins. */
+export interface PlayReport {
+    play_id: string;
+    clip_id: string;
+    folder: string;
+    device: 'phone' | 'tablet' | 'desktop' | 'tv';
+    duration: number;
+    /** Seconds since this viewing started. */
+    elapsed: number;
+    watched: number;
+    furthest: number;
+    downloaded?: boolean;
+}
+
+export const reportPlay = async (report: PlayReport): Promise<void> => {
+    const response = await fetch(`${API_BASE_URL}/plays`, {
+        method: 'POST',
+        headers: { ...await authHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify(report),
+        keepalive: true, // outlives the page when the tab closes
+    });
+    if (!response.ok) {
+        throw new Error(`Failed to report a play (HTTP ${response.status})`);
     }
 };
 

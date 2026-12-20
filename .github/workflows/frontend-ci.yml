@@ -35,3 +35,15 @@ jobs:
         run: bunx vite build
         env:
           SENTRY_AUTH_TOKEN: ''
+      - name: Unit tests
+        run: bun run test
+      - name: Install Chromium
+        run: bunx playwright install --with-deps chromium
+      - name: Browser tests
+        run: bun run e2e
+      - name: Keep traces of failures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-traces
+          path: frontend/test-results

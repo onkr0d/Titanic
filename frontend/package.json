@@ -7,11 +7,14 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
+    "test": "bun test tests",
+    "e2e": "playwright test",
     "preview": "vite preview",
     "deploy": "bun run build && firebase deploy"
   },
   "dependencies": {
     "@base-ui-components/react": "^1.0.0-rc.0",
+    "@fontsource-variable/manrope": "^5.3.2",
     "@rpldy/upload-button": "^1.13.0",
     "@rpldy/upload-drop-zone": "^1.13.0",
     "@rpldy/upload-paste": "^1.13.0",
@@ -21,10 +24,10 @@
     "@sentry/vite-plugin": "^11.27.0",
     "@tailwindcss/vite": "^4.3.5",
     "axios": "^1.22.0",
-    "boneyard-js": "^1.10.0",
     "caniuse-lite": "^1.0.30001833",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "extruded": "github:onkr0d/extruded#v0.2.1",
     "firebase": "^13.5.0",
     "lucide-react": "^1.91.0",
     "motion": "^14.14.0",
@@ -37,7 +40,9 @@
     "tailwindcss-animate": "^1.0.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

@@ -120,14 +120,24 @@ pub fn init_sentry(settings: &Settings) -> Option<sentry::ClientInitGuard> {
     info!("Initialising Sentry (environment={environment:?}, traces_sample_rate={traces_sample_rate})");
 
     let mut options = sentry::ClientOptions::new()
-        .maybe_release(sentry::release_name!())
+        // SENTRY_RELEASE is baked into the image; the crate version never changes.
+        .maybe_release(
+            std::env::var("SENTRY_RELEASE")
+                .ok()
+                .filter(|r| !r.is_empty())
+                .map(Into::into)
+                .or(sentry::release_name!()),
+        )
         .send_default_pii(true)
         .traces_sample_rate(traces_sample_rate);
     if let Some(environment) = environment {
         options = options.environment(environment);
     }
 
-    Some(sentry::init((dsn, options)))
+    let guard = sentry::init((dsn, options));
+    // init only updates this thread's hub, but requests take theirs from the main one.
+    sentry::Hub::main().bind_client(sentry::Hub::current().client());
+    Some(guard)
 }
 
 /// Re-initialise Sentry with new settings and store the guard.

@@ -93,6 +93,10 @@ impl VideoUploader {
         })
     }
 
+    pub fn clips_dir(&self) -> PathBuf {
+        self.plex_media_path.join("Clips")
+    }
+
     pub async fn upload_video(
         &self,
         filename: &str,
@@ -173,10 +177,16 @@ impl VideoUploader {
         info!("Target path determined: {:?}", target_path);
         info!("Moving file from {:?} to: {:?}", temp_path, target_path);
 
-        // Move the file from the temporary path to the final destination
-        fs::copy(&temp_path, &target_path)
-            .await
-            .map_err(|e| AppError::InternalError(format!("Failed to copy file: {e}")))?;
+        // Copied under a hidden name first, so the library never shows a half-written clip.
+        let partial_path = target_dir.join(format!(".{}.part", uuid::Uuid::new_v4().simple()));
+        let copied = match fs::copy(&temp_path, &partial_path).await {
+            Ok(_) => fs::rename(&partial_path, &target_path).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = copied {
+            let _ = fs::remove_file(&partial_path).await;
+            return Err(AppError::InternalError(format!("Failed to copy file: {e}")));
+        }
 
         fs::remove_file(&temp_path).await.map_err(|e| {
             AppError::InternalError(format!("Failed to remove temporary file: {e}"))

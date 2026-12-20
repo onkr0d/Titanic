@@ -121,6 +121,27 @@ if [ "$status" = "200" ]; then
         || fail "File on disk" "test_upload.mp4 not found in /downloads/Clips/E2ETestFolder/"
 fi
 
+# Library and signed playback links
+KEY="e2e-tests-only-playback-key-0123456789" # matches docker-compose.test.yml
+CLIP="/v/E2ETestFolder/test_upload.mp4"
+EXP=$(($(date +%s) + 60))
+SIG=$(printf '%s\n%s' "$CLIP" "$EXP" | openssl dgst -sha256 -hmac "$KEY" | awk '{print $NF}')
+
+body=$(curl -sf "$UMBREL_URL/api/library")
+echo "$body" | grep -q '"path":"E2ETestFolder/test_upload.mp4"' && pass "GET /api/library lists the upload" || fail "GET /api/library" "upload missing"
+
+status=$(curl -s -o /tmp/played.mp4 -w "%{http_code}" "$UMBREL_URL$CLIP?exp=$EXP&sig=$SIG")
+[ "$status" = "200" ] && cmp -s /tmp/played.mp4 "$TEST_FILE" && pass "GET /v (signed) returns the clip" || fail "GET /v (signed)" "got $status"
+
+status=$(curl -s -o /dev/null -w "%{http_code}" -r 0-3 "$UMBREL_URL$CLIP?exp=$EXP&sig=$SIG")
+[ "$status" = "206" ] && pass "GET /v with a range → 206" || fail "GET /v with a range" "got $status"
+
+status=$(curl -s -o /dev/null -w "%{http_code}" "$UMBREL_URL$CLIP?exp=$((EXP + 1))&sig=$SIG")
+[ "$status" = "403" ] && pass "GET /v (tampered) → 403" || fail "GET /v (tampered)" "got $status"
+
+status=$(curl -s -o /dev/null -w "%{http_code}" "$UMBREL_URL/api/playback-key")
+[ "$status" = "404" ] && pass "playback key is not on the published port" || fail "playback key on published port" "got $status"
+
 # Space endpoint (requires auth in prod, but IS_DEV=true bypasses)
 status=$(curl -s -o /dev/null -w "%{http_code}" "$UMBREL_URL/api/space")
 [ "$status" = "200" ] && pass "GET /api/space → 200" || fail "GET /api/space" "got $status"

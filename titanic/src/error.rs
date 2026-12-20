@@ -5,7 +5,7 @@ use axum::{
 };
 use serde_json::json;
 use thiserror::Error;
-use tracing::error;
+use tracing::{error, warn};
 
 #[derive(Error, Debug)]
 #[allow(clippy::enum_variant_names)]
@@ -15,6 +15,15 @@ pub enum AppError {
 
     #[error("Upload error: {0}")]
     UploadError(String),
+
+    #[error("Not found: {0}")]
+    NotFound(String),
+
+    #[error("Forbidden: {0}")]
+    Forbidden(String),
+
+    #[error("Unavailable: {0}")]
+    Unavailable(String),
 
     #[error("Configuration error: {0}")]
     ConfigError(String),
@@ -28,20 +37,19 @@ impl IntoResponse for AppError {
         let (status, error_message) = match &self {
             AppError::AuthError(msg) => (StatusCode::UNAUTHORIZED, msg.clone()),
             AppError::UploadError(msg) => (StatusCode::BAD_REQUEST, msg.clone()),
+            AppError::NotFound(msg) => (StatusCode::NOT_FOUND, msg.clone()),
+            AppError::Forbidden(msg) => (StatusCode::FORBIDDEN, msg.clone()),
+            AppError::Unavailable(msg) => (StatusCode::SERVICE_UNAVAILABLE, msg.clone()),
             AppError::ConfigError(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg.clone()),
             AppError::InternalError(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg.clone()),
         };
 
-        // Log the error before returning the response
-        error!(
-            "Responding with error: status={}, message='{}'",
-            status,
-            self.to_string()
-        );
-
-        // Report server errors to Sentry
-        if status.is_server_error() {
-            sentry::capture_message(&self.to_string(), sentry::Level::Error);
+        // error! also reports to Sentry. These three are reported where they happen, if at all.
+        match self {
+            AppError::NotFound(_) | AppError::Forbidden(_) | AppError::Unavailable(_) => {
+                warn!("Responding with error: status={status}, message='{self}'")
+            }
+            _ => error!("Responding with error: status={status}, message='{self}'"),
         }
 
         let body = Json(json!({

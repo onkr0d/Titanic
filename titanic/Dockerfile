@@ -49,6 +49,10 @@ RUN mkdir -p /data /downloads && \
 # Copy the binary from builder stage
 COPY --from=builder /app/target/release/titanic /usr/local/bin/titanic
 
+# Tells Sentry which release an error came from
+ARG RELEASE=dev
+ENV SENTRY_RELEASE=titanic@${RELEASE}
+
 # Switch to non-root user
 USER titanic
 

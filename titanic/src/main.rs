@@ -1,12 +1,13 @@
 use anyhow::Result;
 use std::sync::Arc;
 use tokio::net::TcpListener;
-use tracing::info;
+use tracing::{error, info};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 use titanic::auth::FirebaseAuth;
 use titanic::config::Config;
+use titanic::playback::PlaybackKey;
 use titanic::settings;
 use titanic::upload::VideoUploader;
 use titanic::AppState;
@@ -32,6 +33,16 @@ async fn main() -> Result<()> {
         .with(sentry::integrations::tracing::layer())
         .init();
 
+    let result = serve(config, sentry_guard.clone()).await;
+    if let Err(e) = &result {
+        error!("Server stopped: {e:#}");
+    }
+    // Dropping the guard sends whatever is still queued.
+    sentry_guard.lock().await.take();
+    result
+}
+
+async fn serve(config: Config, sentry_guard: settings::SentryGuard) -> Result<()> {
     info!("Starting Titanic Umbrel server...");
     info!("Configuration loaded: {:?}", config);
 
@@ -46,6 +57,10 @@ async fn main() -> Result<()> {
         config.plex_media_path
     );
 
+    let playback_key = PlaybackKey::load(&config.data_dir)
+        .inspect_err(|e| error!("Playback is off: {e}"))
+        .ok();
+
     // Create shared state
     let bind_addr = config.bind_address.clone();
     let settings_bind_addr = config.settings_bind_address.clone();
@@ -54,6 +69,8 @@ async fn main() -> Result<()> {
         uploader,
         data_dir: config.data_dir,
         sentry_guard,
+        playback_key,
+        durations: Default::default(),
     });
 
     let public_app = titanic::build_public_router(state.clone());

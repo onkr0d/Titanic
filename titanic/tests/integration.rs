@@ -8,10 +8,12 @@ use axum::Router;
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use tokio::sync::Mutex;
 
 // We build the router the same way `main()` does, but pointed at temp dirs.
+
+static PLAYBACK_KEY: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().simple().to_string());
 
 /// Build a test router with dev-mode auth and temp directories.
 /// State is consumed via `.with_state()`, so the router is `Router<()>`.
@@ -49,6 +51,8 @@ fn test_apps(bypass_auth: bool) -> (Router<()>, Router<()>, tempfile::TempDir) {
         uploader,
         data_dir: config.data_dir,
         sentry_guard,
+        playback_key: Some(titanic::playback::PlaybackKey::new(&PLAYBACK_KEY).unwrap()),
+        durations: Default::default(),
     });
 
     let public = titanic::build_public_router(state.clone());
@@ -326,7 +330,7 @@ async fn public_settings_view_omits_the_sentry_dsn() {
 
 #[tokio::test]
 async fn public_routes_reject_missing_token_without_the_dev_bypass() {
-    for uri in ["/api/folders", "/api/settings", "/api/space"] {
+    for uri in ["/api/folders", "/api/library", "/api/settings", "/api/space"] {
         let (public, _private, _tmp) = test_apps(false);
         assert_eq!(
             status_of(public, Method::GET, uri, Body::empty()).await,
@@ -345,5 +349,242 @@ async fn health_stays_open_on_both_routers() {
             status_of(app, Method::GET, "/health", Body::empty()).await,
             StatusCode::OK
         );
+    }
+}
+
+// Library and playback
+
+struct Reply {
+    status: StatusCode,
+    headers: axum::http::HeaderMap,
+    body: Vec<u8>,
+}
+
+impl Reply {
+    fn json(&self) -> serde_json::Value {
+        serde_json::from_slice(&self.body).unwrap()
+    }
+}
+
+async fn send(app: &Router<()>, request: Request<Body>) -> Reply {
+    let resp = app.clone().oneshot(request).await.unwrap();
+    Reply {
+        status: resp.status(),
+        headers: resp.headers().clone(),
+        body: resp.into_body().collect().await.unwrap().to_bytes().to_vec(),
+    }
+}
+
+async fn get_uri(app: &Router<()>, uri: &str) -> Reply {
+    send(app, Request::get(uri).body(Body::empty()).unwrap()).await
+}
+
+fn encode(path: &str) -> String {
+    path.bytes()
+        .map(|b| match b {
+            b'/' | b'.' => (b as char).to_string(),
+            b if b.is_ascii_alphanumeric() => (b as char).to_string(),
+            b => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn link_at(path: &str, expires_in: i64) -> String {
+    let key = titanic::playback::PlaybackKey::new(&PLAYBACK_KEY).unwrap();
+    let exp = chrono::Utc::now().timestamp() + expires_in;
+    format!("{}?exp={exp}&sig={}", encode(path), key.sign(path, exp))
+}
+
+fn link(path: &str) -> String {
+    link_at(path, 60)
+}
+
+fn upload_request(fields: &[(&str, Option<&str>, &[u8])]) -> Request<Body> {
+    let mut body = Vec::new();
+    for (name, filename, data) in fields {
+        let filename = filename.map(|f| format!("; filename=\"{f}\"")).unwrap_or_default();
+        body.extend(
+            format!("--XX\r\nContent-Disposition: form-data; name=\"{name}\"{filename}\r\n\r\n")
+                .as_bytes(),
+        );
+        body.extend(*data);
+        body.extend(b"\r\n");
+    }
+    body.extend(b"--XX--\r\n");
+    Request::post("/api/upload")
+        .header(header::CONTENT_TYPE, "multipart/form-data; boundary=XX")
+        .body(Body::from(body))
+        .unwrap()
+}
+
+const JPEG: &[u8] = b"\xFF\xD8\xFF\xE0 not really a picture";
+
+#[tokio::test]
+async fn upload_appears_in_the_library_and_plays() {
+    let (app, tmp) = public_app();
+
+    let uploaded = send(
+        &app,
+        upload_request(&[
+            ("folder", None, b"RV There Yet?"),
+            ("thumbnail", Some("t.jpg"), JPEG),
+            ("file", Some("100% it's #1.mp4"), b"0123456789"),
+        ]),
+    )
+    .await;
+    assert_eq!(uploaded.status, StatusCode::OK);
+    let uploaded = uploaded.json();
+    let path = "RV There Yet?/100% it's #1.mp4";
+    assert_eq!(uploaded["path"], path);
+    assert_eq!(uploaded["thumbnail"], true);
+
+    let library = get_uri(&app, "/api/library").await.json();
+    let clip = &library["clips"][0];
+    assert_eq!(library["clips"].as_array().unwrap().len(), 1);
+    assert_eq!(clip["path"], path);
+    assert_eq!(clip["name"], "100% it's #1.mp4");
+    assert_eq!(clip["folder"], "RV There Yet?");
+    assert_eq!(clip["size"], 10);
+    assert_eq!(clip["thumbnail"], true);
+
+    let video = get_uri(&app, &link(&format!("/v/{path}"))).await;
+    assert_eq!(video.status, StatusCode::OK);
+    assert_eq!(video.headers[header::CONTENT_TYPE], "video/mp4");
+    assert_eq!(video.headers[header::ACCEPT_RANGES], "bytes");
+    assert!(!video.headers.contains_key(header::CONTENT_DISPOSITION));
+    assert_eq!(video.body, b"0123456789");
+
+    let thumbnail = get_uri(&app, &link(&format!("/t/{path}"))).await;
+    assert_eq!(thumbnail.headers[header::CONTENT_TYPE], "image/jpeg");
+    assert_eq!(thumbnail.body, JPEG);
+
+    let left: Vec<_> = std::fs::read_dir(tmp.path().join("media/Clips/RV There Yet?"))
+        .unwrap()
+        .collect();
+    assert_eq!(left.len(), 1, "no partial copy may be left behind");
+}
+
+#[tokio::test]
+async fn clips_can_be_seeked_and_downloaded() {
+    let (app, tmp) = public_app();
+    std::fs::create_dir_all(tmp.path().join("media/Clips")).unwrap();
+    std::fs::write(tmp.path().join("media/Clips/él.mp4"), b"0123456789").unwrap();
+
+    let request = Request::get(link("/v/él.mp4"))
+        .header(header::RANGE, "bytes=4-6")
+        .body(Body::empty())
+        .unwrap();
+    let part = send(&app, request).await;
+    assert_eq!(part.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(part.headers[header::CONTENT_RANGE], "bytes 4-6/10");
+    assert_eq!(part.body, b"456");
+
+    let download = get_uri(&app, &format!("{}&dl=1", link("/v/él.mp4"))).await;
+    assert_eq!(
+        download.headers[header::CONTENT_DISPOSITION],
+        "attachment; filename*=UTF-8''%C3%A9l.mp4"
+    );
+}
+
+#[tokio::test]
+async fn only_valid_links_play() {
+    let (app, tmp) = public_app();
+    let clips = tmp.path().join("media/Clips");
+    std::fs::create_dir_all(&clips).unwrap();
+    std::fs::write(clips.join("a.mp4"), b"x").unwrap();
+    std::fs::write(tmp.path().join("media/private.mp4"), b"x").unwrap();
+
+    let query = link("/v/a.mp4").split_once('?').unwrap().1.to_string();
+    for (uri, expected) in [
+        ("/v/a.mp4".to_string(), StatusCode::BAD_REQUEST),
+        (link_at("/v/a.mp4", -5), StatusCode::FORBIDDEN),
+        (format!("/v/b.mp4?{query}"), StatusCode::FORBIDDEN),
+        (format!("/t/a.mp4?{query}"), StatusCode::FORBIDDEN),
+        (link("/v/gone.mp4"), StatusCode::NOT_FOUND),
+        (link("/t/a.mp4"), StatusCode::NOT_FOUND),
+        (link("/v/../private.mp4"), StatusCode::NOT_FOUND),
+        (link("/v/a.mp4"), StatusCode::OK),
+    ] {
+        assert_eq!(get_uri(&app, &uri).await.status, expected, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn a_bad_thumbnail_does_not_fail_the_upload() {
+    let oversized = [JPEG, &vec![0; titanic::library::MAX_THUMBNAIL_BYTES]].concat();
+
+    for thumbnail in [&b"not a jpeg"[..], &oversized] {
+        let (app, _tmp) = public_app();
+        let reply = send(
+            &app,
+            upload_request(&[("thumbnail", Some("t.jpg"), thumbnail), ("file", Some("a.mp4"), b"x")]),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert_eq!(reply.json()["thumbnail"], false);
+        let library = get_uri(&app, "/api/library").await.json();
+        assert_eq!(library["clips"][0]["path"], "a.mp4");
+        assert_eq!(library["clips"][0]["thumbnail"], false);
+    }
+}
+
+#[tokio::test]
+async fn thumbnails_can_be_added_later() {
+    let (app, _tmp) = public_app();
+    send(&app, upload_request(&[("file", Some("a b.mp4"), b"x")])).await;
+    let put = |uri: &str, body: Vec<u8>| Request::put(uri).body(Body::from(body)).unwrap();
+
+    let too_big = vec![0xFF; titanic::library::MAX_THUMBNAIL_BYTES + 1];
+    for (uri, body, expected) in [
+        ("/api/thumbnail/gone.mp4", JPEG.to_vec(), StatusCode::NOT_FOUND),
+        ("/api/thumbnail/a%20b.mp4", b"nope".to_vec(), StatusCode::BAD_REQUEST),
+        ("/api/thumbnail/a%20b.mp4", too_big, StatusCode::PAYLOAD_TOO_LARGE),
+        ("/api/thumbnail/a%20b.mp4", JPEG.to_vec(), StatusCode::NO_CONTENT),
+    ] {
+        assert_eq!(send(&app, put(uri, body)).await.status, expected, "{uri}");
+    }
+    assert_eq!(get_uri(&app, &link("/t/a b.mp4")).await.body, JPEG);
+
+    let (locked, _private, _tmp) = test_apps(false);
+    let reply = send(&locked, put("/api/thumbnail/a.mp4", JPEG.to_vec())).await;
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn playback_key_is_only_on_the_private_listener() {
+    let (public, private, _tmp) = test_apps(true);
+
+    assert_eq!(get_uri(&public, "/api/playback-key").await.status, StatusCode::NOT_FOUND);
+    assert_eq!(get_uri(&private, "/api/playback-key").await.json()["key"], *PLAYBACK_KEY);
+}
+
+#[tokio::test]
+async fn the_vps_can_sign_its_own_requests() {
+    let (app, _private, tmp) = test_apps(false);
+    std::fs::create_dir_all(tmp.path().join("media/Clips")).unwrap();
+    std::fs::write(tmp.path().join("media/Clips/a b.mp4"), b"x").unwrap();
+    let key = titanic::playback::PlaybackKey::new(&PLAYBACK_KEY).unwrap();
+    let signed = |path: &str, expires_in: i64| {
+        let exp = chrono::Utc::now().timestamp() + expires_in;
+        format!("Signed {exp}:{}", key.sign(path, exp))
+    };
+    let put = "/api/thumbnail/a b.mp4";
+
+    for (method, uri, auth, expected) in [
+        (Method::GET, "/api/library", signed("/api/library", 60), StatusCode::OK),
+        (Method::PUT, "/api/thumbnail/a%20b.mp4", signed(put, 60), StatusCode::NO_CONTENT),
+        (Method::GET, "/api/library", signed("/api/library", -60), StatusCode::FORBIDDEN),
+        // A link for viewing a thumbnail must not allow replacing it.
+        (Method::PUT, "/api/thumbnail/a%20b.mp4", signed("/t/a b.mp4", 60), StatusCode::FORBIDDEN),
+        (Method::GET, "/api/library", "Signed nonsense".into(), StatusCode::FORBIDDEN),
+        (Method::GET, "/api/space", signed("/api/space", 60), StatusCode::UNAUTHORIZED),
+    ] {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, auth)
+            .body(Body::from(JPEG))
+            .unwrap();
+        assert_eq!(send(&app, request).await.status, expected, "{uri}");
     }
 }

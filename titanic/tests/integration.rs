@@ -8,12 +8,12 @@ use axum::Router;
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use tokio::sync::Mutex;
 
 // We build the router the same way `main()` does, but pointed at temp dirs.
 
-const PLAYBACK_KEY: &str = "integration-tests-playback-key-32";
+static PLAYBACK_KEY: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().simple().to_string());
 
 /// Build a test router with dev-mode auth and temp directories.
 /// State is consumed via `.with_state()`, so the router is `Router<()>`.
@@ -51,7 +51,7 @@ fn test_apps(bypass_auth: bool) -> (Router<()>, Router<()>, tempfile::TempDir) {
         uploader,
         data_dir: config.data_dir,
         sentry_guard,
-        playback_key: Some(titanic::playback::PlaybackKey::new(PLAYBACK_KEY).unwrap()),
+        playback_key: Some(titanic::playback::PlaybackKey::new(&PLAYBACK_KEY).unwrap()),
         durations: Default::default(),
     });
 
@@ -390,7 +390,7 @@ fn encode(path: &str) -> String {
 }
 
 fn link_at(path: &str, expires_in: i64) -> String {
-    let key = titanic::playback::PlaybackKey::new(PLAYBACK_KEY).unwrap();
+    let key = titanic::playback::PlaybackKey::new(&PLAYBACK_KEY).unwrap();
     let exp = chrono::Utc::now().timestamp() + expires_in;
     format!("{}?exp={exp}&sig={}", encode(path), key.sign(path, exp))
 }
@@ -555,7 +555,7 @@ async fn playback_key_is_only_on_the_private_listener() {
     let (public, private, _tmp) = test_apps(true);
 
     assert_eq!(get_uri(&public, "/api/playback-key").await.status, StatusCode::NOT_FOUND);
-    assert_eq!(get_uri(&private, "/api/playback-key").await.json()["key"], PLAYBACK_KEY);
+    assert_eq!(get_uri(&private, "/api/playback-key").await.json()["key"], *PLAYBACK_KEY);
 }
 
 #[tokio::test]
@@ -563,7 +563,7 @@ async fn the_vps_can_sign_its_own_requests() {
     let (app, _private, tmp) = test_apps(false);
     std::fs::create_dir_all(tmp.path().join("media/Clips")).unwrap();
     std::fs::write(tmp.path().join("media/Clips/a b.mp4"), b"x").unwrap();
-    let key = titanic::playback::PlaybackKey::new(PLAYBACK_KEY).unwrap();
+    let key = titanic::playback::PlaybackKey::new(&PLAYBACK_KEY).unwrap();
     let signed = |path: &str, expires_in: i64| {
         let exp = chrono::Utc::now().timestamp() + expires_in;
         format!("Signed {exp}:{}", key.sign(path, exp))

@@ -249,12 +249,13 @@ mod tests {
 
     #[test]
     fn signature_matches_the_shared_vector() {
-        // The backend signs links in Python; its tests hold the same vector.
-        let key = PlaybackKey::new("0123456789abcdef0123456789abcdef").unwrap();
-        assert_eq!(
-            key.sign("/v/RV There Yet?/it's 100% él.mp4", 1_800_000_000),
-            "ff32f221e12f0d7f4e5ebcaf19714af8cc4c4f2f598f8753101ee9201d0d2150"
-        );
+        // Shared with the backend's tests, which sign the same link in Python.
+        let vector: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/playback-vector.json")).unwrap();
+        let text = |name: &str| vector[name].as_str().unwrap();
+
+        let key = PlaybackKey::new(text("key")).unwrap();
+        assert_eq!(key.sign(text("path"), vector["exp"].as_i64().unwrap()), text("sig"));
     }
 
     #[test]

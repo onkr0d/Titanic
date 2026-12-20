@@ -74,13 +74,14 @@ async fn failures_reach_sentry_once_and_without_secrets() {
         dev_auth_bypass: true,
         data_dir: tmp.path().to_string_lossy().into_owned(),
     };
-    let secret = "sentry-tests-playback-key-0123456";
+    let random_key = || uuid::Uuid::new_v4().simple().to_string();
+    let (secret, other_secret) = (random_key(), random_key());
     let state = Arc::new(titanic::AppState {
         auth: titanic::auth::FirebaseAuth::new(&config).unwrap(),
         uploader: titanic::upload::VideoUploader::new(&config.plex_media_path).unwrap(),
         data_dir: config.data_dir.clone(),
         sentry_guard: Default::default(),
-        playback_key: Some(PlaybackKey::new(secret).unwrap()),
+        playback_key: Some(PlaybackKey::new(&secret).unwrap()),
         durations: Default::default(),
     });
     let app = titanic::build_public_router(state.clone());
@@ -126,8 +127,8 @@ async fn failures_reach_sentry_once_and_without_secrets() {
     };
 
     // Normal traffic: no events, and API calls are traced while playback isn't.
-    assert_eq!(status(&app, &link(secret, "/v/a.mp4", 60)).await, StatusCode::OK);
-    assert_eq!(status(&app, &link(secret, "/v/a.mp4", -60)).await, StatusCode::FORBIDDEN);
+    assert_eq!(status(&app, &link(&secret, "/v/a.mp4", 60)).await, StatusCode::OK);
+    assert_eq!(status(&app, &link(&secret, "/v/a.mp4", -60)).await, StatusCode::FORBIDDEN);
     assert_eq!(status(&app, "/health").await, StatusCode::OK);
     assert_eq!(status(&app, "/api/library").await, StatusCode::OK);
     let (events, transactions) = take(&envelopes);
@@ -136,14 +137,14 @@ async fn failures_reach_sentry_once_and_without_secrets() {
     assert!(transactions[0].contains("GET /api/library"));
 
     // A signed link to nothing is a bug somewhere.
-    assert_eq!(status(&app, &link(secret, "/v/gone.mp4", 60)).await, StatusCode::NOT_FOUND);
+    assert_eq!(status(&app, &link(&secret, "/v/gone.mp4", 60)).await, StatusCode::NOT_FOUND);
     let (events, _) = take(&envelopes);
     assert_eq!(events.len(), 1);
     assert!(events[0].contains("gone.mp4"));
 
     // Mismatched keys fail every request but are reported once.
     for _ in 0..20 {
-        let uri = link("some-other-key-that-the-vps-might-have", "/v/a.mp4", 60);
+        let uri = link(&other_secret, "/v/a.mp4", 60);
         assert_eq!(status(&app, &uri).await, StatusCode::FORBIDDEN);
     }
     let (events, _) = take(&envelopes);

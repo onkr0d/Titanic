@@ -37,8 +37,9 @@ jobs:
           SENTRY_AUTH_TOKEN: ''
       - name: Unit tests
         run: bun run test
+      # Without --with-deps: the runner's own Chrome already brought the system libraries
       - name: Install Chromium
-        run: bunx playwright install --with-deps --only-shell chromium
+        run: bunx playwright install --only-shell chromium
       - name: Browser tests
         run: bun run e2e
       - name: Keep traces of failures

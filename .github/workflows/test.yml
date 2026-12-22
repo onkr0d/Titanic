@@ -86,10 +86,12 @@ jobs:
           files: docker-compose.test.yml
           load: true
           # titanic--amd64 is written by publish-titanic.yml, from the same Dockerfile
+          # runtime is rebuilt, as in the publish workflows, so tests get the ffmpeg that ships
           set: |
             umbrel.cache-from=type=gha,scope=e2e-umbrel
             umbrel.cache-from=type=gha,scope=titanic--amd64
             quart.cache-from=type=gha,scope=e2e-quart
+            *.no-cache-filter=runtime
             umbrel.cache-to=${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=e2e-umbrel' || '' }}
             quart.cache-to=${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=e2e-quart' || '' }}
 

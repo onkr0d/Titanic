@@ -211,11 +211,12 @@ curl -sf -o /tmp/played.mp4 "$CADDY_URL$LINK" && cmp -s /tmp/played.mp4 "$TEST_F
     && pass "the link plays the clip" || fail "the link" "wrong or missing content"
 status=$(code -r 0-3 "$CADDY_URL$LINK")
 [ "$status" = "206" ] && pass "seeking works → 206" || fail "seeking" "got $status"
-curl -sfI "$CADDY_URL$LINK&dl=1" | grep -qi "^content-disposition: attachment" \
+headers=$(curl -sfI "$CADDY_URL$LINK&dl=1") && grep -qi "^content-disposition: attachment" <<<"$headers" \
     && pass "dl=1 downloads" || fail "dl=1" "no attachment header"
 
-docker logs titanic_test_caddy 2>&1 | grep -q "sig=REDACTED" \
-    && ! docker logs titanic_test_caddy 2>&1 | grep -q "${LINK##*sig=}" \
+# Read in full first: grep -q quits early, which pipefail turns into a random result
+logs=$(docker logs titanic_test_caddy 2>&1)
+grep -q "sig=REDACTED" <<<"$logs" && ! grep -q "${LINK##*sig=}" <<<"$logs" \
     && pass "link signatures stay out of the logs" || fail "Caddy logs" "signature not redacted"
 
 status=$(code "$CADDY_URL${LINK/test_upload/other_clip}")

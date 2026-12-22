@@ -43,6 +43,56 @@ test('uploads with each clip’s own options', async ({ page, backend }) => {
     await expect(page.getByRole('heading', { level: 1, name: 'Library' })).toBeVisible();
 });
 
+for (const start of ['/', `/#watch-${'0'.repeat(16)}`]) {
+    test(`an account without the library can only upload, from ${start}`, async ({ page, backend }) => {
+        backend.libraryStatus = 403;
+        await page.goto(start);
+        await expect(page.getByRole('heading', { level: 1, name: 'Upload' })).toBeVisible();
+        await expect(page.getByRole('navigation')).toHaveCount(0);
+        await expect(page).toHaveTitle('Upload · Titanic');
+
+        await page.locator('input[type=file]').setInputFiles([video('a.mp4')]);
+        await page.getByRole('button', { name: 'Upload 1 clip' }).click();
+        await expect(page.getByRole('main').getByRole('status')).toHaveText('All uploaded.');
+        await expect(page.getByRole('heading', { level: 1, name: 'Upload' })).toBeFocused();
+        await expect(page.getByRole('link', { name: /library/i })).toHaveCount(0);
+        expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+        expect(backend.sentry.filter((e) => e.includes('Failed to fetch library'))).toEqual([]);
+    });
+}
+
+test('an account without the library never sees a trace of it while loading', async ({ page, backend }) => {
+    let release!: () => void;
+    const hold = () => { backend.libraryGate = new Promise((resolve) => { release = resolve; }); };
+    const heading = page.getByRole('heading', { level: 1, name: 'Upload' });
+    backend.libraryStatus = 403;
+
+    hold();
+    await page.goto('/');
+    await expect(page.getByRole('main').getByRole('status')).toHaveText('Loading…');
+    await expect(page.getByText(/library/i)).toHaveCount(0);
+    await expect(page).toHaveTitle('Titanic');
+    release();
+    await expect(heading).toBeVisible();
+
+    // Remembered, so there's nothing to wait for the next time.
+    hold();
+    await page.reload();
+    await expect(heading).toBeVisible();
+    await expect(page.getByRole('navigation')).toHaveCount(0);
+
+    // Let in later: the server's answer wins over the remembered one.
+    backend.libraryStatus = 200;
+    release();
+    await expect(page.getByRole('heading', { level: 1, name: 'Library' })).toBeVisible();
+
+    hold();
+    await page.reload();
+    await expect(page.getByRole('navigation')).toBeVisible();
+    await expect(page.getByText('Loading clips')).toBeAttached();
+    release();
+});
+
 test('one clip’s options can be copied to the rest', async ({ page, backend }) => {
     await choose(page, [video('a.mp4'), video('b.mp4'), video('c.mp4')]);
     const a = row(page, 'a.mp4');

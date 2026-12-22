@@ -85,8 +85,10 @@ export const getDiskSpace = async (): Promise<DiskSpaceInfo | null> => {
     }
 };
 
-export const getLibrary = async (): Promise<Clip[]> => {
+/** Null if this account isn't allowed to see the library. */
+export const getLibrary = async (): Promise<Clip[] | null> => {
     const response = await fetch(`${API_BASE_URL}/library`, { headers: await authHeaders() });
+    if (response.status === 403) return null;
     if (!response.ok) {
         throw new Error(`Failed to fetch library (HTTP ${response.status})`);
     }

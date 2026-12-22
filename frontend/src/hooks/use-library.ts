@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { auth } from '../firebase';
 import { report } from '../sentry';
 import { getLibrary } from '../utils/api';
 import type { Clip } from '../utils/clips';
@@ -7,16 +8,34 @@ import type { Clip } from '../utils/clips';
 const STALE_AFTER = 30 * 60_000;
 const RETRY_AFTER = 30_000;
 
+/** Unknown until the server first answers for this account in this browser. */
+type Access = 'unknown' | 'allowed' | 'denied';
+
+// Only decides what to draw first; the server checks every request.
+const accessKey = () => `library-access:${auth.currentUser?.uid}`;
+const rememberedAccess = (): Access => {
+    try {
+        const saved = localStorage.getItem(accessKey());
+        return saved === 'allowed' || saved === 'denied' ? saved : 'unknown';
+    } catch { return 'unknown'; }
+};
+const rememberAccess = (access: Access) => {
+    try { localStorage.setItem(accessKey(), access); } catch { /* storage is blocked */ }
+};
+
 export interface LibraryState {
     clips: Clip[] | null;
     /** The last request failed; `clips` may still hold an earlier answer. */
     unreachable: boolean;
+    /** A denied account can only upload. */
+    access: Access;
     refresh: () => Promise<Clip[] | null>;
 }
 
 export function useLibrary(): LibraryState {
     const [clips, setClips] = useState<Clip[] | null>(null);
     const [unreachable, setUnreachable] = useState(false);
+    const [access, setAccess] = useState(rememberedAccess);
     const fetchedAt = useRef(0);
     const pending = useRef<Promise<Clip[] | null>>(null);
 
@@ -24,6 +43,9 @@ export function useLibrary(): LibraryState {
         pending.current ??= getLibrary().then((fresh) => {
             fetchedAt.current = Date.now();
             setClips(fresh);
+            const answer = fresh ? 'allowed' : 'denied';
+            setAccess(answer);
+            rememberAccess(answer);
             setUnreachable(false);
             return fresh;
         }).catch((error) => {
@@ -49,5 +71,5 @@ export function useLibrary(): LibraryState {
         return () => clearInterval(timer);
     }, [unreachable, refresh]);
 
-    return { clips, unreachable, refresh };
+    return { clips, unreachable, access, refresh };
 }

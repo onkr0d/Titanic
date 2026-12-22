@@ -107,6 +107,15 @@ else:
 if not playback.get_key():
     logger.error("PLAYBACK_KEY is missing or too short; the library is off, uploads still work")
 
+
+def _library_emails():
+    emails = os.environ.get("LIBRARY_EMAILS", "").split(",")
+    return {email.strip().lower() for email in emails if email.strip()}
+
+
+if not DEV_AUTH_BYPASS and not _library_emails():
+    logger.error("LIBRARY_EMAILS is empty; nobody can see the library, uploads still work")
+
 # Configure upload settings
 UPLOAD_FOLDER = os.path.abspath("videos")  # Base directory for videos
 UNCOMPRESSED_FOLDER = os.path.join(UPLOAD_FOLDER, "uncompressed")
@@ -252,6 +261,16 @@ def verify_firebase_token(f):
             return jsonify({"error": "Invalid authorization token"}), 401
 
     return decorated_function
+
+
+def can_see_library(user):
+    if DEV_AUTH_BYPASS:
+        return True
+    # Verified, because an account can claim an address it doesn't own.
+    return (
+        user.get("email_verified") is True
+        and (user.get("email") or "").lower() in _library_emails()
+    )
 
 
 @app.before_request
@@ -700,6 +719,9 @@ async def get_folders():
 @verify_firebase_token
 async def get_library():
     """Every clip, with links that play it for the next 12 hours."""
+    # The links work for anyone holding them, so this is the only place to refuse.
+    if not can_see_library(request.user):
+        return jsonify({"error": "This account can't see the library"}), 403
     key = playback.get_key()
     if not key:
         return jsonify({"error": "Playback is not configured"}), 503

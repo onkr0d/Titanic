@@ -111,6 +111,42 @@ def test_library_adds_working_links(client, monkeypatch):
     assert first["path"] == CLIP
 
 
+@pytest.mark.parametrize(
+    "user, allowed, status",
+    [
+        ({"email": "Me@Example.com", "email_verified": True}, "friend@example.com, me@example.com", 200),
+        ({"email": "guest@example.com", "email_verified": True}, "me@example.com", 403),
+        ({"email": "me@example.com", "email_verified": False}, "me@example.com", 403),
+        ({"email": "me@example.com"}, "me@example.com", 403),
+        ({"email_verified": True}, "me@example.com", 403),
+        ({"email": "", "email_verified": True}, "", 403),
+        ({"email": "me@example.com", "email_verified": True}, None, 403),
+    ],
+)
+def test_only_listed_accounts_see_the_library(client, monkeypatch, user, allowed, status):
+    asked = []
+
+    async def umbrel(path, timeout):
+        asked.append(path)
+        return {"clips": [{"path": CLIP, "thumbnail": True}]}
+
+    monkeypatch.setattr(client.app, "DEV_AUTH_BYPASS", False)
+    monkeypatch.setattr(client.app.app_check, "verify_token", lambda token: {})
+    monkeypatch.setattr(client.app.auth, "verify_id_token", lambda token: user)
+    monkeypatch.setattr(client.app, "_umbrel_get", umbrel)
+    monkeypatch.delenv("LIBRARY_EMAILS", raising=False)
+    if allowed is not None:
+        monkeypatch.setenv("LIBRARY_EMAILS", allowed)
+
+    headers = {"Authorization": "Bearer token", "X-Firebase-AppCheck": "token"}
+    got, body = client("GET", "/api/library", headers=headers)
+    assert got == status
+    assert ("clips" in body) == (status == 200)
+    assert bool(asked) == (status == 200)
+    # Uploading needs these, so they stay open to everyone signed in.
+    assert client("GET", "/api/health", headers=headers)[0] == 200
+
+
 def test_library_failures_are_reported(client, monkeypatch, caplog):
     def down(*args, **kwargs):
         raise requests.exceptions.ConnectionError("umbrel is down")

@@ -38,7 +38,7 @@ jobs:
       - name: Unit tests
         run: bun run test
       - name: Install Chromium
-        run: bunx playwright install --with-deps chromium
+        run: bunx playwright install --with-deps --only-shell chromium
       - name: Browser tests
         run: bun run e2e
       - name: Keep traces of failures

@@ -2,6 +2,7 @@ name: CI - Tests
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -52,16 +53,12 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      # PRs only read the cache; their own copies push everything else over the 10 GB limit
       - name: Cache cargo registry + target
-        uses: actions/cache@v4
+        uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            titanic/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('titanic/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
+          workspaces: titanic
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Run tests
         run: cargo test --verbose
@@ -81,14 +78,20 @@ jobs:
         with:
           driver-opts: network=host
 
+      # An action, not a script: GitHub only gives actions access to the cache
       - name: Build images with cache
-        run: |
-          docker buildx bake -f docker-compose.test.yml \
-            --set 'umbrel.cache-from=type=gha,scope=e2e-umbrel' \
-            --set 'umbrel.cache-to=type=gha,mode=max,scope=e2e-umbrel' \
-            --set 'quart.cache-from=type=gha,scope=e2e-quart' \
-            --set 'quart.cache-to=type=gha,mode=max,scope=e2e-quart' \
-            --load
+        uses: docker/bake-action@v7
+        with:
+          source: .
+          files: docker-compose.test.yml
+          load: true
+          # titanic--amd64 is written by publish-titanic.yml, from the same Dockerfile
+          set: |
+            umbrel.cache-from=type=gha,scope=e2e-umbrel
+            umbrel.cache-from=type=gha,scope=titanic--amd64
+            quart.cache-from=type=gha,scope=e2e-quart
+            umbrel.cache-to=${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=e2e-umbrel' || '' }}
+            quart.cache-to=${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=e2e-quart' || '' }}
 
       - name: Start services
         run: docker compose -f docker-compose.test.yml up -d --no-build
@@ -99,7 +102,3 @@ jobs:
       - name: Dump logs on failure
         if: failure()
         run: docker compose -f docker-compose.test.yml logs
-
-      - name: Teardown
-        if: always()
-        run: docker compose -f docker-compose.test.yml down -v

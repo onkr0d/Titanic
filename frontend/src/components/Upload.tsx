@@ -137,7 +137,7 @@ function Row({ it, folders, defaultFolder, foldersFailed, set, remove, retry, ap
     );
 }
 
-export default function Upload() {
+export default function Upload({ hasLibrary }: { hasLibrary: boolean }) {
     const [items, setItems] = useState<Item[]>([]);
     const [folders, setFolders] = useState<string[]>([]);
     const [foldersFailed, setFoldersFailed] = useState(false);
@@ -173,7 +173,7 @@ export default function Upload() {
 
     // The upload button that had focus is gone now.
     useEffect(() => {
-        if (finished && (!document.activeElement || document.activeElement === document.body)) toLibrary.current?.focus();
+        if (finished && (!document.activeElement || document.activeElement === document.body)) (toLibrary.current ?? heading.current)?.focus();
     }, [finished]);
 
     // An upload is a browser request, so leaving the page ends it.
@@ -244,7 +244,7 @@ export default function Upload() {
                     onChange={(e) => { add([...(e.target.files ?? [])]); e.target.value = ''; }} />
             </div>
             <p role="status" className="mt-3 min-h-6 text-sm text-neutral-400">
-                {finished ? "All uploaded. They'll be in the library once they're processed." : note}
+                {!finished ? note : hasLibrary ? "All uploaded. They'll be in the library once they're processed." : 'All uploaded.'}
             </p>
 
             {items.length > 0 && (
@@ -264,7 +264,7 @@ export default function Upload() {
                         ))}
                     </ul>
                     <div className="mt-6">
-                        {finished ? <KeyLink ref={toLibrary} href="#library" className={cx(LINK, 'w-full')}>Go to library</KeyLink> : (
+                        {finished ? hasLibrary && <KeyLink ref={toLibrary} href="#library" className={cx(LINK, 'w-full')}>Go to library</KeyLink> : (
                             <Key tone="accent" disabled={!ready.length || blocked} className="min-h-13 w-full text-base" onClick={() => void uploadAll()}>
                                 {uploading && !ready.length ? 'Uploading…' : `Upload ${plural(ready.length)}`}
                             </Key>

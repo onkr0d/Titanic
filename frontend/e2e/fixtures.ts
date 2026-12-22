@@ -26,6 +26,8 @@ export interface Backend {
     clips: ApiClip[];
     /** Answer the library with this status instead. */
     libraryStatus: number;
+    /** Hold the library's answer back until this resolves. */
+    libraryGate: Promise<void> | null;
     /** Refuse this many video requests first. */
     videoFailures: number;
     libraryRequests: number;
@@ -118,6 +120,7 @@ async function mockBackend(page: Page, backend: Backend) {
         }
         if (pathname === '/api/library') {
             backend.libraryRequests++;
+            await backend.libraryGate;
             return route.fulfill({ status: backend.libraryStatus, json: { clips: backend.clips }, headers: CORS });
         }
         const json = {
@@ -136,7 +139,7 @@ export const test = base.extend<{ backend: Backend }>({
     backend: [async ({ page }, use) => {
         const backend: Backend = {
             clips: Array.from({ length: 70 }, (_, n) => clip(n)),
-            libraryStatus: 200, videoFailures: 0, libraryRequests: 0, plays: [], uploads: [], uploadFailures: 0, uploadGate: null, foldersStatus: 200, sentry: [], problems: [],
+            libraryStatus: 200, libraryGate: null, videoFailures: 0, libraryRequests: 0, plays: [], uploads: [], uploadFailures: 0, uploadGate: null, foldersStatus: 200, sentry: [], problems: [],
         };
         await mockBackend(page, backend);
         await use(backend);

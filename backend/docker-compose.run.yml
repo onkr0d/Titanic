@@ -16,6 +16,7 @@ x-backend: &backend
       - SENTRY_TRACES_SAMPLE_RATE=${SENTRY_TRACES_SAMPLE_RATE}
       - ENABLE_RNNOISE=${ENABLE_RNNOISE:-true}  # Set to 'true' to enable RNNoise denoising on mic track
       - PLAYBACK_KEY=${PLAYBACK_KEY:-}  # from the Umbrel app's settings page
+      - LIBRARY_EMAILS=${LIBRARY_EMAILS:-}  # who can see the library; empty means nobody
     secrets:
       - admin-sdk-cred
     restart: unless-stopped

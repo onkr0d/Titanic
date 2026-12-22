@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { cx, ThemeKey, useTheme } from 'extruded/react';
 import { useLibrary } from '../hooks/use-library';
-import { useRoute } from '../hooks/use-route';
+import { useRoute, type Route } from '../hooks/use-route';
 import { getDiskSpace, type DiskSpaceInfo } from '../utils/api';
 import { NO_FILTERS } from './library/filters';
 import { Iceberg } from './library/Iceberg';
@@ -12,6 +12,7 @@ import { Watch } from './library/Watch';
 const Upload = lazy(() => import('./Upload'));
 
 const NAV = [['library', 'Library'], ['upload', 'Upload']] as const;
+const UPLOAD: Route = { view: 'upload' };
 const gigabytes = (bytes: number) => `${Math.round(bytes / 2 ** 30)} GB`;
 
 function Storage() {
@@ -28,8 +29,12 @@ function Storage() {
 }
 
 export function Shell() {
-    const route = useRoute();
     const library = useLibrary();
+    const asked = useRoute();
+    const denied = library.access === 'denied';
+    const route = denied ? UPLOAD : asked;
+    // Don't show a library to someone who may turn out not to have one.
+    const checking = library.access === 'unknown' && !library.unreachable;
     const [theme, toggleTheme] = useTheme();
     const [filters, setFilters] = useState(NO_FILTERS);
     const [uploaderOpened, setUploaderOpened] = useState(route.view === 'upload');
@@ -43,7 +48,7 @@ export function Shell() {
     if (route.view === 'upload' && !uploaderOpened) setUploaderOpened(true);
 
     useEffect(() => { history.scrollRestoration = 'manual'; }, []);
-    useEffect(() => { document.title = `${title} · Titanic`; }, [title]);
+    useEffect(() => { document.title = checking ? 'Titanic' : `${title} · Titanic`; }, [title, checking]);
 
     // Move focus with the view; coming back lands on the clip you left from.
     useLayoutEffect(() => {
@@ -70,7 +75,7 @@ export function Shell() {
             <div className="mx-auto flex min-h-dvh max-w-[1240px] flex-col px-4 sm:px-6">
                 <header className="flex items-center justify-between gap-3 py-4 sm:py-6">
                     <span className="flex items-center gap-2.5 text-lg font-bold tracking-tight"><Iceberg size={32} /><span className="max-sm:sr-only">Titanic</span></span>
-                    <nav aria-label="Main">
+                    {!denied && !checking && <nav aria-label="Main">
                         <ul className="well flex gap-1 rounded-[14px] p-1">
                             {NAV.map(([id, label]) => {
                                 const here = id === (route.view === 'upload' ? 'upload' : 'library');
@@ -84,7 +89,7 @@ export function Shell() {
                                 );
                             })}
                         </ul>
-                    </nav>
+                    </nav>}
                     <ThemeKey theme={theme} onToggle={toggleTheme} size={44} />
                 </header>
 
@@ -93,12 +98,13 @@ export function Shell() {
                         const card = (e.target as Element).closest('[data-clip]');
                         if (card) last.current.top = card.getBoundingClientRect().top;
                     }}>
-                    {route.view === 'library' && <Library library={library} filters={filters} onFilters={setFilters} />}
-                    {route.view === 'watch' && <Watch library={library} id={route.id} />}
+                    {checking && route.view !== 'upload' && <p role="status" className="text-neutral-400">Loading…</p>}
+                    {!checking && route.view === 'library' && <Library library={library} filters={filters} onFilters={setFilters} />}
+                    {!checking && route.view === 'watch' && <Watch library={library} id={route.id} />}
                     {/* hidden rather than removed, so uploads keep their progress while you browse */}
                     {uploaderOpened && (
                         <div hidden={route.view !== 'upload'}>
-                            <Suspense fallback={<p role="status" className="text-neutral-400">Loading…</p>}><Upload /></Suspense>
+                            <Suspense fallback={<p role="status" className="text-neutral-400">Loading…</p>}><Upload hasLibrary={!denied} /></Suspense>
                         </div>
                     )}
                 </main>

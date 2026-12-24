@@ -1,0 +1,45 @@
+name: Security scan
+
+on:
+  schedule:
+    - cron: '23 13 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# These logs are public, so jobs only pass or fail. Run the same commands locally for details.
+jobs:
+  bun-audit:
+    name: Bun audit (${{ matrix.directory }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: [frontend, frontend/functions]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun audit --audit-level=high > /dev/null 2>&1
+        working-directory: ${{ matrix.directory }}
+
+  backend-image:
+    name: Trivy (backend image)
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      packages: read
+    steps:
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          version: v0.77.0
+          image-ref: ghcr.io/onkr0d/titanic/backend:latest
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: json
+          output: trivy.json
+          exit-code: '1'
+          cache: 'false'

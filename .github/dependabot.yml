@@ -4,7 +4,7 @@ updates:
   - package-ecosystem: "bun"
     directory: "frontend/"
     schedule:
-      interval: "daily"
+      interval: "weekly"
     groups:
       minor-patch:
         update-types:
@@ -15,7 +15,7 @@ updates:
   - package-ecosystem: "bun" # lfg wagmi
     directory: "frontend/functions/"
     schedule:
-      interval: "daily"
+      interval: "weekly"
     groups:
       minor-patch:
         update-types:
@@ -26,7 +26,7 @@ updates:
   - package-ecosystem: "pip"
     directory: "backend/"
     schedule:
-      interval: "daily"
+      interval: "weekly"
     groups:
       minor-patch:
         update-types:
@@ -37,7 +37,7 @@ updates:
   - package-ecosystem: "cargo"
     directory: "titanic/"
     schedule:
-      interval: "daily"
+      interval: "weekly"
     groups:
       minor-patch:
         update-types:
@@ -48,7 +48,7 @@ updates:
   - package-ecosystem: "cargo"
     directory: "trimmer/"
     schedule:
-      interval: "daily"
+      interval: "weekly"
     groups:
       minor-patch:
         update-types:
@@ -59,4 +59,15 @@ updates:
   - package-ecosystem: "docker"
     directory: "backend/"
     schedule:
-      interval: "daily"
+      interval: "weekly"
+
+  # github actions
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      minor-patch:
+        update-types:
+          - "minor"
+          - "patch"

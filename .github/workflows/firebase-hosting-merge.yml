@@ -25,7 +25,7 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
-      - uses: SpicyPizza/create-envfile@v2.0
+      - uses: SpicyPizza/create-envfile@ace6d4f5d7802b600276c23ca417e669f1a06f6f # v2.0.3
         with:
           envkey_VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
           envkey_VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
@@ -37,7 +37,7 @@ jobs:
           envkey_VITE_SENTRY_DSN: ${{ secrets.VITE_SENTRY_DSN }}
           fail_on_empty: true
           directory: frontend
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - run: bun install --frozen-lockfile
       - run: bun run build
       - name: Deploy to Firebase Hosting (tolerate no-op releases)

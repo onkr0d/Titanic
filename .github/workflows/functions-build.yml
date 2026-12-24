@@ -17,11 +17,11 @@ jobs:
         working-directory: frontend/functions
     steps:
       - uses: actions/checkout@v4
-      - uses: SpicyPizza/create-envfile@v2.0
+      - uses: SpicyPizza/create-envfile@ace6d4f5d7802b600276c23ca417e669f1a06f6f # v2.0.3
         with:
           env_key_ALLOWED_EMAILS: ${{ secrets.ALLOWED_EMAILS }}
           fail_on_empty: true
           directory: frontend/functions
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - run: bun install --frozen-lockfile
       - run: bun run build

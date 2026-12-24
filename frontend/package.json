@@ -52,7 +52,6 @@
     "protobufjs"
   ],
   "overrides": {
-    "@grpc/grpc-js": "~1.9.16",
     "protobufjs": "^7.6.6"
   }
 }

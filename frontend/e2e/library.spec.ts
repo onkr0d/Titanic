@@ -170,7 +170,7 @@ test('full screen turns sideways', async ({ page }) => {
     await expect.poll(() => page.evaluate(() => (window as unknown as { locks: string[] }).locks)).toEqual(['landscape, full screen: true']);
 });
 
-test('stalls reach Sentry', async ({ page, backend }) => {
+test('stalls and dropped frames reach Sentry', async ({ page, backend }) => {
     await page.goto('/');
     await card(page, 3).click();
     await playing(page, 0.5);
@@ -180,8 +180,11 @@ test('stalls reach Sentry', async ({ page, backend }) => {
         await new Promise((resolve) => setTimeout(resolve, 400));
         v.dispatchEvent(new Event('playing'));
     });
-    await page.evaluate(() => dispatchEvent(new Event('pagehide')));
-    await expect.poll(() => backend.sentry.some((e) => e.includes('Clip stalled')), { timeout: 15_000 }).toBe(true);
+    await page.goBack();
+    const sent = (name: string) => backend.sentry.find((e) => e.includes(name)) ?? '';
+    await expect.poll(() => sent('Clip stalled'), { timeout: 15_000 }).toMatch(/"video\.loaded_ahead"/);
+    await expect.poll(() => sent('Play clip'), { timeout: 15_000 }).toMatch(/"video\.frames_dropped"/);
+    expect(sent('Play clip')).toMatch(/"clip\.stalls":\{"value":1,/);
 });
 
 test('home server offline, then back', async ({ page, backend }) => {

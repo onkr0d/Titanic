@@ -20,6 +20,23 @@ function network() {
     return { 'network.connection.type': connection?.type, 'network.connection.effective_type': connection?.effectiveType };
 }
 
+/** Seconds of video loaded past the current spot. */
+function loadedAhead({ buffered, currentTime }: HTMLVideoElement) {
+    for (let i = 0; i < buffered.length; i++) {
+        if (buffered.start(i) <= currentTime + 0.1 && buffered.end(i) > currentTime) return buffered.end(i) - currentTime;
+    }
+    return 0;
+}
+
+/** Tells a slow connection (little loaded) from a phone that can't keep up (frames dropped). */
+function picture(v: HTMLVideoElement) {
+    const frames = v.getVideoPlaybackQuality?.();
+    return {
+        'video.width': v.videoWidth, 'video.height': v.videoHeight,
+        'video.frames': frames?.totalVideoFrames, 'video.frames_dropped': frames?.droppedVideoFrames,
+    };
+}
+
 /** `clip` must not change for a mounted player; key it by the clip's ID. */
 export function Player({ clip, refresh }: { clip: Clip; refresh: () => Promise<Clip[] | null> }) {
     const video = useRef<HTMLVideoElement>(null);
@@ -91,27 +108,50 @@ export function Player({ clip, refresh }: { clip: Clip; refresh: () => Promise<C
         // eslint-disable-next-line react-hooks/exhaustive-deps -- measured once, when the player opens
     }, []);
 
-    // Pauses to load more, once a clip is already playing.
+    // Pauses to load more, once a clip is already playing, then one summary when the player closes.
     useEffect(() => {
         const v = video.current!;
+        const openedAt = Date.now();
         let since = 0;
-        const start = () => { if (v.currentTime > 0 && !v.seeking) since ||= Date.now(); };
+        let ahead = 0;
+        let stalls = 0;
+        let summarized = false;
+        const start = () => {
+            if (since || v.currentTime === 0 || v.seeking) return;
+            since = Date.now();
+            ahead = loadedAhead(v);
+        };
         const end = () => {
             if (since && Date.now() - since >= SHORTEST_STALL) {
+                stalls++;
                 Sentry.startInactiveSpan({
                     name: 'Clip stalled', op: 'media.stall', forceTransaction: true, startTime: since,
-                    attributes: { 'clip.id': clip.id, 'clip.bytes': clip.size, 'clip.position': position.current, ...network() },
+                    attributes: {
+                        'clip.id': clip.id, 'clip.bytes': clip.size, 'clip.position': position.current,
+                        'video.loaded_ahead': ahead, 'video.loaded_ahead_after': loadedAhead(v), ...picture(v), ...network(),
+                    },
                 }).end();
             }
             since = 0;
         };
+        const summarize = () => {
+            end();
+            if (summarized || !v.played.length) return;
+            summarized = true;
+            Sentry.startInactiveSpan({
+                name: 'Play clip', op: 'media.play', forceTransaction: true, startTime: openedAt,
+                attributes: { 'clip.id': clip.id, 'clip.bytes': clip.size, 'clip.stalls': stalls, ...picture(v), ...network() },
+            }).end();
+        };
         const ends = ['playing', 'pause', 'seeking', 'error'];
         v.addEventListener('waiting', start);
         ends.forEach((event) => v.addEventListener(event, end));
+        window.addEventListener('pagehide', summarize);
         return () => {
+            window.removeEventListener('pagehide', summarize);
             v.removeEventListener('waiting', start);
             ends.forEach((event) => v.removeEventListener(event, end));
-            end();
+            summarize();
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps -- `clip` doesn't change while mounted
     }, []);

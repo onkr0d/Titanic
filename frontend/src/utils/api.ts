@@ -85,15 +85,32 @@ export const getDiskSpace = async (): Promise<DiskSpaceInfo | null> => {
     }
 };
 
+export interface LibraryContents {
+    clips: Clip[];
+    /** Names that clips can be filtered by and given to. */
+    people: string[];
+}
+
 /** Null if this account isn't allowed to see the library. */
-export const getLibrary = async (): Promise<Clip[] | null> => {
+export const getLibrary = async (): Promise<LibraryContents | null> => {
     const response = await fetch(`${API_BASE_URL}/library`, { headers: await authHeaders() });
     if (response.status === 403) return null;
     if (!response.ok) {
         throw new Error(`Failed to fetch library (HTTP ${response.status})`);
     }
-    const { clips }: { clips: ApiClip[] } = await response.json();
-    return clips.map((clip) => toClip(clip, API_ORIGIN));
+    const { clips, people = [] }: { clips: ApiClip[]; people?: string[] } = await response.json();
+    return { clips: clips.map((clip) => toClip(clip, API_ORIGIN)), people };
+};
+
+export const setUploader = async (clip: Clip, uploader: string | null): Promise<void> => {
+    const response = await fetch(`${API_BASE_URL}/uploader`, {
+        method: 'PUT',
+        headers: { ...await authHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: clip.path, uploader }),
+    });
+    if (!response.ok) {
+        throw new Error(`Failed to change an uploader (HTTP ${response.status})`);
+    }
 };
 
 /** One viewing. Resent with running totals, so the last report wins. */

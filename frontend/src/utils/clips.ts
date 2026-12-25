@@ -10,6 +10,8 @@ export interface ApiClip {
     url: string;
     download_url: string;
     thumbnail_url: string | null;
+    /** Left out by an Umbrel app older than 1.9. */
+    uploader?: string | null;
 }
 
 export interface Clip {
@@ -24,6 +26,9 @@ export interface Clip {
     src: string;
     download: string;
     poster: string | null;
+    /** Where the Umbrel keeps it. */
+    path: string;
+    uploader: string | null;
 }
 
 /** What the uploader calls the top of the library. */
@@ -66,6 +71,8 @@ export function toClip(clip: ApiClip, origin: string): Clip {
         src: origin + clip.url,
         download: origin + clip.download_url,
         poster: clip.thumbnail_url && origin + clip.thumbnail_url,
+        path: clip.path,
+        uploader: clip.uploader ?? null,
     };
 }
 

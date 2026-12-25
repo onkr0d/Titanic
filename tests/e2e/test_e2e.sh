@@ -242,6 +242,20 @@ status=$(code -X POST "$CADDY_URL/api/plays" -H "Content-Type: application/json"
     "folder": "E2ETestFolder", "device": "phone", "duration": 10, "watched": 5, "furthest": 9}')
 [ "$status" = "204" ] && pass "POST /api/plays → 204" || fail "POST /api/plays" "got $status"
 
+# Uploaders: named in the settings, shown in the library, changed through the VPS
+status=$(code -X PUT "$SETTINGS_URL/api/settings" -H "Content-Type: application/json" -d '{"people": [
+    {"email": "dev@example.com", "name": "Ada"}, {"email": "guest@example.com", "name": "Guest", "hidden": true}]}')
+[ "$status" = "200" ] && pass "people can be saved" || fail "saving people" "got $status"
+uploader() { curl -sf "$CADDY_URL/api/library" | python3 -c 'import json, sys
+print(next(c["uploader"] for c in json.load(sys.stdin)["clips"] if c["name"] == "test_upload.mp4"))'; }
+got=$(uploader)
+[ "$got" = "Ada" ] && pass "an upload carries its uploader's name" || fail "uploader's name" "got $got"
+body=$(curl -sf "$CADDY_URL/api/library")
+echo "$body" | grep -qE 'Guest|@example' && fail "library" "leaks a hidden person or an email" || pass "hidden people and emails stay out of the library"
+status=$(code -X PUT "$CADDY_URL/api/uploader" -H "Content-Type: application/json" -d '{"path": "E2ETestFolder/test_upload.mp4", "uploader": null}')
+got=$(uploader)
+[ "$status $got" = "204 None" ] && pass "the uploader can be changed" || fail "changing the uploader" "got $status $got"
+
 # A clip that turns up without a thumbnail gets one. Last, because it restarts the app.
 docker exec titanic_test_umbrel sh -c 'cd /downloads/Clips/E2ETestFolder &&
     ffmpeg -v error -f lavfi -i testsrc=s=320x180:r=10:d=5 copied.mkv && touch -d "2020-01-01 00:00" copied.mkv'

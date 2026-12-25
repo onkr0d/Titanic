@@ -49,6 +49,7 @@ fn test_state(bypass_auth: bool) -> (Arc<titanic::AppState>, tempfile::TempDir) 
     let state = Arc::new(titanic::AppState {
         auth,
         uploader,
+        uploaders: titanic::uploaders::Uploaders::load(&config.data_dir),
         data_dir: config.data_dir,
         sentry_guard,
         playback_key: Some(titanic::playback::PlaybackKey::new(&PLAYBACK_KEY).unwrap()),
@@ -558,4 +559,117 @@ async fn missing_thumbnails_are_made_without_retrying_broken_clips_forever() {
     file.set_modified(settled + std::time::Duration::from_secs(1)).unwrap();
     fill(&state, &mut failures, &make).await;
     assert_eq!(asked.lock().unwrap().len(), 5);
+}
+
+fn json_request(method: Method, uri: &str, body: serde_json::Value) -> Request<Body> {
+    Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+/// Everyone in the library's filter, and each clip's uploader.
+async fn names(app: &Router<()>) -> (serde_json::Value, serde_json::Value) {
+    let library = get_uri(app, "/api/library").await.json();
+    let mut clips = serde_json::Map::new();
+    for clip in library["clips"].as_array().unwrap() {
+        clips.insert(clip["path"].as_str().unwrap().into(), clip["uploader"].clone());
+    }
+    (library["people"].clone(), clips.into())
+}
+
+#[tokio::test]
+async fn clips_show_who_uploaded_them() {
+    use serde_json::{Value, json};
+    let (public, private, tmp) = test_apps(true);
+    let clips = tmp.path().join("media/Clips");
+    std::fs::create_dir_all(&clips).unwrap();
+    for name in ["friend.mp4", "guest.mp4", "old.mp4"] {
+        std::fs::write(clips.join(name), b"x").unwrap();
+    }
+    // Signs in as dev@example.com
+    send(&public, upload_request(&[("file", Some("mine.mp4"), b"x")])).await;
+    assert_eq!(names(&public).await.0, json!([]));
+
+    let import = |list: Value| json_request(Method::POST, "/api/uploaders/import", list);
+    let list = json!([
+        {"path": "friend.mp4", "uploader": "Friend"},
+        {"path": "guest.mp4", "uploader": "Guest"},
+        {"path": "mine.mp4", "uploader": "Friend"},
+    ]);
+    let refused = send(&private, import(list.clone())).await;
+    assert_eq!(refused.status, StatusCode::NOT_FOUND);
+    assert_eq!(refused.json()["error"], "Add and save these people first: Friend, Guest");
+
+    let people = json!([
+        {"email": " Dev@Example.com ", "name": "Me "},
+        {"email": "friend@example.com", "name": "Friend"},
+        {"email": "guest@example.com", "name": "Guest", "hidden": true},
+    ]);
+    let saved = send(&private, json_request(Method::PUT, "/api/settings", json!({"people": people}))).await;
+    assert_eq!(saved.status, StatusCode::OK);
+    let imported = send(&private, import(list)).await;
+    assert_eq!(imported.json(), json!({"added": 2, "kept": 1}));
+
+    // The hidden person's name is nowhere, and no email leaves the Umbrel.
+    let (shown, by_clip) = names(&public).await;
+    assert_eq!(shown, json!(["Me", "Friend"]));
+    assert_eq!(by_clip, json!({"friend.mp4": "Friend", "guest.mp4": null, "mine.mp4": "Me", "old.mp4": null}));
+    for uri in ["/api/library", "/api/settings"] {
+        let body = String::from_utf8(get_uri(&public, uri).await.body).unwrap();
+        assert!(!body.contains("Guest") && !body.contains('@'), "{uri}: {body}");
+    }
+
+    let assign = |path: &str, who: Value| {
+        json_request(Method::PUT, "/api/uploader", json!({"path": path, "uploader": who}))
+    };
+    for (path, who, expected) in [
+        ("old.mp4", json!("Friend"), StatusCode::NO_CONTENT),
+        ("mine.mp4", Value::Null, StatusCode::NO_CONTENT),
+        ("old.mp4", json!("Guest"), StatusCode::NOT_FOUND),
+        ("old.mp4", json!("Nobody"), StatusCode::NOT_FOUND),
+        ("gone.mp4", json!("Me"), StatusCode::NOT_FOUND),
+        ("../data/settings.json", json!("Me"), StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(send(&public, assign(path, who)).await.status, expected, "{path}");
+    }
+    let expected = json!({"friend.mp4": "Friend", "guest.mp4": null, "mine.mp4": null, "old.mp4": "Friend"});
+    assert_eq!(names(&public).await.1, expected);
+
+    // Survives a restart.
+    let saved = std::fs::read_to_string(tmp.path().join("data/uploaders.json")).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&saved).unwrap(),
+        json!({"friend.mp4": "friend@example.com", "guest.mp4": "guest@example.com", "old.mp4": "friend@example.com"})
+    );
+
+    // Saving other settings leaves people alone; nonsense is refused.
+    send(&private, json_request(Method::PUT, "/api/settings", json!({"default_folder": "Games"}))).await;
+    assert_eq!(names(&public).await.0, json!(["Me", "Friend"]));
+    for people in [
+        json!([{"email": "a@b.c", "name": " "}]),
+        json!([{"email": "nope", "name": "A"}]),
+        json!([{"email": "a@b.c", "name": "A"}, {"email": "A@b.c", "name": "B"}]),
+        json!([{"email": "a@b.c", "name": "A"}, {"email": "b@b.c", "name": "a"}]),
+    ] {
+        let reply = send(&private, json_request(Method::PUT, "/api/settings", json!({"people": people}))).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    }
+
+    // Reassigning needs a login, and importing isn't on the published port.
+    let (locked, _private, _tmp) = test_apps(false);
+    assert_eq!(send(&locked, assign("old.mp4", Value::Null)).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(send(&public, import(json!([]))).await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_damaged_list_of_uploaders_is_set_aside() {
+    let (_, tmp) = test_state(true);
+    let file = tmp.path().join("data/uploaders.json");
+    std::fs::write(&file, "{oops").unwrap();
+    let uploaders = titanic::uploaders::Uploaders::load(tmp.path().join("data").to_str().unwrap());
+    uploaders.set("a.mp4", Some("a@b.c")).unwrap();
+    assert_eq!(std::fs::read_to_string(file.with_extension("json.broken")).unwrap(), "{oops");
 }

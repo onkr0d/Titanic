@@ -38,6 +38,51 @@ test('search, folders and sorting', async ({ page }) => {
     await expect(count).toHaveText('14 clips');
 });
 
+test('uploader names, filter and correction', async ({ page, backend }) => {
+    backend.people = ['Ada', 'Bo'];
+    backend.clips = backend.clips.map((c, n) => ({ ...c, uploader: n % 3 === 2 ? null : backend.people[n % 3] }));
+    await page.goto('/');
+    const count = page.getByRole('main').getByRole('status');
+    const item = (n: number) => page.getByRole('listitem').filter({ has: card(page, n) });
+    await expect(item(1)).toContainText('uploaded by Bo');
+    await expect(item(2)).not.toContainText('uploaded by');
+
+    await pick(page, 'Uploaded by', 'Ada');
+    await expect(count).toHaveText('24 clips');
+    await pick(page, 'Folder', 'Subnautica');
+    await expect(count).toHaveText('5 clips');
+    await page.getByLabel('Search clips').fill('zzz');
+    await expect(page.getByText('Nothing in Subnautica from Ada matches “zzz”.')).toBeVisible();
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    await shows(dropdown(page, 'Uploaded by'), 'Everyone');
+
+    // Fix one, and find it changed back in the library.
+    await card(page, 3).click();
+    const main = page.getByRole('main');
+    await shows(dropdown(main, 'Uploaded by'), 'Ada');
+    await pick(main, 'Uploaded by', 'Bo');
+    await expect.poll(() => backend.assigned).toEqual([{ path: 'RV There Yet?/clip number 3.mp4', uploader: 'Bo' }]);
+    await pick(main, 'Uploaded by', 'Not set');
+    await expect.poll(() => backend.assigned.at(-1)!.uploader).toBeNull();
+
+    backend.assignFailures = 1;
+    await pick(main, 'Uploaded by', 'Ada');
+    await expect(page.getByRole('alert')).toHaveText("That couldn't be saved. Try again.");
+    await shows(dropdown(main, 'Uploaded by'), 'Not set');
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await page.goBack();
+    await expect(item(3)).not.toContainText('uploaded by');
+});
+
+test('nothing about uploaders shows until people are set up', async ({ page }) => {
+    await page.goto('/');
+    await expect(card(page, 1)).toBeVisible();
+    await expect(dropdown(page, 'Uploaded by')).toHaveCount(0);
+    await card(page, 1).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'clip number 1' })).toBeVisible();
+    await expect(page.getByText('Uploaded by')).toHaveCount(0);
+});
+
 test('coming back keeps filters, focus and scroll position', async ({ page }) => {
     await page.goto('/');
     await pick(page, 'Sort by', 'Name');

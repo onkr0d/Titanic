@@ -6,13 +6,14 @@ pub mod playback;
 pub mod settings;
 pub mod thumbnails;
 pub mod upload;
+pub mod uploaders;
 
 use axum::{
     Router,
     extract::{DefaultBodyLimit, Multipart, State},
     http::HeaderMap,
     response::Json,
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use axum::extract::multipart::MultipartError;
 use axum::http::{HeaderName, HeaderValue, Method};
@@ -25,7 +26,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
-use tracing::info;
+use tracing::{error, info};
 
 use error::AppError;
 use upload::SpaceInfo;
@@ -59,6 +60,7 @@ pub struct AppState {
     /// `None` if the key is unusable: playback is off, uploads still work.
     pub playback_key: Option<playback::PlaybackKey>,
     pub durations: library::DurationCache,
+    pub uploaders: uploaders::Uploaders,
 }
 
 impl From<MultipartError> for AppError {
@@ -105,6 +107,10 @@ pub fn build_public_router(state: Arc<AppState>) -> Router<()> {
         .route("/api/space", get(space_check))
         .route("/api/folders", get(list_folders))
         .route("/api/library", get(library::list_clips))
+        .route(
+            "/api/uploader",
+            put(uploaders::assign).layer(DefaultBodyLimit::max(SETTINGS_BODY_LIMIT)),
+        )
         .route("/api/settings", get(settings::get_public_settings))
         .layer(SentryHttpLayer::default().enable_transaction());
 
@@ -135,6 +141,7 @@ pub fn build_private_router(state: Arc<AppState>) -> Router<()> {
         .route("/api/settings", get(settings::get_settings).put(settings::put_settings))
         .route("/api/folders", get(list_folders_local))
         .route("/api/playback-key", get(playback::get_key))
+        .route("/api/uploaders/import", post(uploaders::import))
         .layer(TraceLayer::new_for_http().on_failure(())) // AppError already reports these
         .layer(SentryLayer::new(request_hub))
         .layer(RequestBodyLimitLayer::new(SETTINGS_BODY_LIMIT))
@@ -261,6 +268,11 @@ async fn upload_video(
         .map_err(|e| AppError::InternalError(format!("Saved outside the library: {e}")))?;
 
     thumbnails::replace(&state, &path).await;
+    // The clip is already saved, so this must not fail the upload.
+    let _ = state
+        .uploaders
+        .set(&path, Some(&user.email))
+        .inspect_err(|e| error!(path, "Saved a clip without its uploader: {e}"));
 
     info!("Successfully saved {} to {}", filename, plex_path);
 

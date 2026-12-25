@@ -29,6 +29,37 @@ pub struct Settings {
     pub sentry_traces_sample_rate: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_folder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub people: Option<Vec<Person>>,
+}
+
+/// Someone who uploads clips.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Person {
+    pub email: String,
+    pub name: String,
+    /// Keeps them out of the library: no name on their clips, not in the filter.
+    #[serde(default)]
+    pub hidden: bool,
+}
+
+/// Tidies the list, or says what's wrong with it.
+fn check_people(people: &mut [Person]) -> Result<(), String> {
+    for person in people.iter_mut() {
+        person.name = person.name.trim().into();
+        person.email = person.email.trim().to_lowercase();
+        if person.name.is_empty() || !person.email.contains('@') {
+            return Err("Everyone needs a name and an email address".into());
+        }
+    }
+    for (i, a) in people.iter().enumerate() {
+        for b in &people[i + 1..] {
+            if a.email == b.email || a.name.eq_ignore_ascii_case(&b.name) {
+                return Err(format!("{} is listed twice", b.name));
+            }
+        }
+    }
+    Ok(())
 }
 
 impl Settings {
@@ -195,7 +226,7 @@ pub async fn get_settings(
 /// `PUT /api/settings` — save settings and hot-reload Sentry.
 pub async fn put_settings(
     State(state): State<Arc<AppState>>,
-    Json(payload): Json<Settings>,
+    Json(mut payload): Json<Settings>,
 ) -> Result<Json<Settings>, (StatusCode, Json<serde_json::Value>)> {
     // Validate traces sample rate if provided.
     if let Some(rate) = payload.sentry_traces_sample_rate {
@@ -219,6 +250,12 @@ pub async fn put_settings(
     }
 
     let path = Settings::file_path(&state.data_dir);
+
+    match &mut payload.people {
+        Some(people) => check_people(people)
+            .map_err(|e| (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e }))))?,
+        None => payload.people = Settings::load(&path).people,
+    }
 
     payload.save(&path).map_err(|e| {
         (
@@ -260,6 +297,7 @@ mod tests {
             sentry_environment: Some("test".into()),
             sentry_traces_sample_rate: Some(0.5),
             default_folder: Some("Movies".into()),
+            people: Some(vec![Person { email: "a@b.c".into(), name: "A".into(), hidden: true }]),
         };
 
         original.save(&path).unwrap();
@@ -269,6 +307,7 @@ mod tests {
         assert_eq!(loaded.sentry_environment, original.sentry_environment);
         assert_eq!(loaded.sentry_traces_sample_rate, original.sentry_traces_sample_rate);
         assert_eq!(loaded.default_folder, original.default_folder);
+        assert_eq!(loaded.people, original.people);
     }
 
     #[test]

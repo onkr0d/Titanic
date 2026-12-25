@@ -32,6 +32,7 @@ function Card({ clip, featured, eager }: { clip: Clip; featured?: boolean; eager
                     <p className="mt-0.5 text-[13px] text-neutral-500 [overflow-wrap:anywhere] sm:text-sm">
                         {when(clip.modified)}
                         <span className={featured ? '' : 'max-sm:hidden'}> · {clip.folder}</span>
+                        {clip.uploader && <> · <span className="sr-only">uploaded by </span>{clip.uploader}</>}
                         <span className={featured ? '' : 'max-xl:hidden'}> · {fileSize(clip.size)}</span>
                     </p>
                 </div>
@@ -69,11 +70,11 @@ function Skeleton() {
 export function Library({ library, filters, onFilters }: {
     library: LibraryState; filters: Filters; onFilters: (filters: Filters) => void;
 }) {
-    const { unreachable, refresh } = library;
+    const { people, unreachable, refresh } = library;
     const clips = useMemo(() => library.clips ?? [], [library.clips]);
     const folders = useMemo(() => foldersOf(clips), [clips]);
     // typing stays responsive while a big grid catches up
-    const { query: q, folder, sort, limit } = useDeferredValue(filters);
+    const { query: q, folder, uploader, sort, limit } = useDeferredValue(filters);
     const set = (patch: Partial<Filters>) => onFilters({ ...filters, limit: PAGE, ...patch });
     const searchId = useId();
     const search = useRef<HTMLInputElement>(null);
@@ -82,11 +83,11 @@ export function Library({ library, filters, onFilters }: {
     const shown = useMemo(() => {
         const text = q.trim().toLowerCase();
         const list = clips.filter((c) =>
-            (!folder || isInFolder(c, folder)) && `${c.title} ${c.name} ${c.folder}`.toLowerCase().includes(text));
+            (!folder || isInFolder(c, folder)) && (!uploader || c.uploader === uploader) && `${c.title} ${c.name} ${c.folder}`.toLowerCase().includes(text));
         if (sort === 'longest') list.sort((a, b) => (b.duration ?? 0) - (a.duration ?? 0));
         if (sort === 'name') list.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
         return list;
-    }, [clips, q, folder, sort]);
+    }, [clips, q, folder, uploader, sort]);
 
     const grewFrom = useRef(0);
     const showMore = () => { grewFrom.current = limit; set({ limit: limit + PAGE }); };
@@ -99,7 +100,7 @@ export function Library({ library, filters, onFilters }: {
 
     const page = shown.slice(0, limit);
     const groups = sort === 'newest' ? groupByDate(page) : [['All clips', page] as const];
-    const feature = sort === 'newest' && !q && !folder;
+    const feature = sort === 'newest' && !q && !folder && !uploader;
 
     return (
         <>
@@ -131,6 +132,10 @@ export function Library({ library, filters, onFilters }: {
                     <Listbox label="Folder" value={filters.folder} onChange={(folder) => set({ folder })}
                         className={cx(SELECT, 'min-w-0 shrink max-sm:flex-1 sm:max-w-56')}
                         options={[{ value: '', label: 'All folders' }, ...folders.map((f) => ({ value: f, label: f.replace(/\//g, ' / ') }))]} />
+                    {people.length > 0 && (
+                        <Listbox label="Uploaded by" value={filters.uploader} onChange={(uploader) => set({ uploader })} className={SELECT}
+                            options={[{ value: '', label: 'Everyone' }, ...people.map((name) => ({ value: name, label: name }))]} />
+                    )}
                     <Listbox<Filters['sort']> label="Sort by" value={filters.sort} onChange={(sort) => set({ sort })} className={SELECT}
                         options={[{ value: 'newest', label: 'Newest' }, { value: 'longest', label: 'Longest' }, { value: 'name', label: 'Name' }]} />
                 </search>
@@ -157,7 +162,8 @@ export function Library({ library, filters, onFilters }: {
                     </Blank>
                 ) : shown.length === 0 ? (
                     <Blank title="No matches" action={<Key className="min-h-11" onClick={() => { onFilters(NO_FILTERS); search.current?.focus(); }}>Clear filters</Key>}>
-                        {q ? `Nothing${folder && ` in ${folder}`} matches “${q}”.` : `${folder} is empty.`}
+                        {q ? `Nothing${folder && ` in ${folder}`}${uploader && ` from ${uploader}`} matches “${q}”.`
+                            : uploader ? `${uploader} hasn't uploaded anything${folder && ` to ${folder}`}.` : `${folder} is empty.`}
                     </Blank>
                 ) : groups.map(([name, list], g) => (
                     <section key={name} aria-label={name} className={cx('-mx-4 px-4 pb-10 sm:-mx-6 sm:px-6', g > 0 && 'lazy-group pt-2')}>

@@ -68,7 +68,7 @@ if IS_DEV:
 app = cors(
     app,
     allow_origin=origins,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "OPTIONS"],
     allow_headers=[
         "Content-Type",
         "Authorization",
@@ -631,8 +631,8 @@ async def upload_video():
         return jsonify({"error": f"Unexpected error: {str(e)}"}), 500
 
 
-async def _umbrel_get(path, timeout):
-    """GET from the Umbrel as the current user, returning the parsed JSON.
+async def _umbrel_send(method, path, timeout, **kwargs):
+    """Call the Umbrel as the current user, returning the response.
 
     In a thread: an unreachable Umbrel would otherwise stall every other request,
     including the link checks that playback waits on.
@@ -640,12 +640,16 @@ async def _umbrel_get(path, timeout):
     base = os.environ.get("UMBREL_SERVER_URL", "http://umbrel:3029")
     headers = {"Authorization": request.headers.get("Authorization")}
 
-    def get():
-        response = requests.get(base + path, headers=headers, timeout=timeout)
+    def send():
+        response = requests.request(method, base + path, headers=headers, timeout=timeout, **kwargs)
         response.raise_for_status()
-        return response.json()
+        return response
 
-    return await asyncio.to_thread(get)
+    return await asyncio.to_thread(send)
+
+
+async def _umbrel_get(path, timeout):
+    return (await _umbrel_send("GET", path, timeout)).json()
 
 
 @app.route("/api/health")
@@ -733,9 +737,35 @@ async def get_library():
         return jsonify({"error": "Playback is not configured"}), 503
     try:
         library = await _umbrel_get("/api/library", timeout=30)
-        return jsonify({"clips": [playback.with_links(key, c) for c in library["clips"]]}), 200
+        clips = [playback.with_links(key, c) for c in library["clips"]]
+        # Umbrel apps before 1.9 don't know people
+        return jsonify({"clips": clips, "people": library.get("people", [])}), 200
     except requests.exceptions.RequestException as e:
         logger.error(f"Error fetching library from Umbrel: {str(e)}")
+        return jsonify({"error": "The library is unreachable"}), 502
+
+
+@app.route("/api/uploader", methods=["PUT"])
+@verify_firebase_token
+async def set_uploader():
+    """Correct who uploaded a clip."""
+    if not can_see_library(request.user):
+        return jsonify({"error": "This account can't see the library"}), 403
+    data = await request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid body"}), 400
+    change = {"path": data.get("path"), "uploader": data.get("uploader")}
+    try:
+        await _umbrel_send("PUT", "/api/uploader", timeout=30, json=change)
+        return "", 204
+    except requests.exceptions.HTTPError as e:
+        # A renamed clip or an outdated page isn't worth reporting
+        if e.response.status_code == 404:
+            return jsonify({"error": "That clip or person is gone"}), 404
+        logger.error(f"The Umbrel refused to change an uploader: {str(e)}")
+        return jsonify({"error": "Couldn't change the uploader"}), 502
+    except requests.exceptions.RequestException as e:
+        logger.error(f"Error changing an uploader on the Umbrel: {str(e)}")
         return jsonify({"error": "The library is unreachable"}), 502
 
 

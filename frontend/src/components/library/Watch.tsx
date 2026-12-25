@@ -1,14 +1,31 @@
+import { useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
-import { cx, Key, Keycap, KeyLink } from 'extruded/react';
+import { cx, Key, Keycap, KeyLink, Listbox } from 'extruded/react';
 import type { LibraryState } from '../../hooks/use-library';
-import { clock, fileSize, spoken, when } from '../../utils/clips';
-import { LINK } from './classes';
+import { clock, fileSize, spoken, when, type Clip } from '../../utils/clips';
+import { LINK, SELECT } from './classes';
 import { Player } from './Player';
 import { DownloadLink, Poster } from './ui';
 
 const SHORTCUTS: [string[], string][] = [
     [['Space'], 'play or pause'], [['J', 'L'], 'skip 10 seconds'], [['←', '→'], 'skip 5 seconds'], [['M'], 'mute'], [['F'], 'full screen'],
 ];
+
+function Uploader({ clip, library: { people, assign } }: { clip: Clip; library: LibraryState }) {
+    const [failed, setFailed] = useState(false);
+    if (!people.length) return null;
+    return (
+        <div className="mt-3">
+            <div className="flex items-center gap-3 text-sm text-neutral-400">
+                <span aria-hidden>Uploaded by</span>
+                <Listbox label="Uploaded by" value={clip.uploader ?? ''} className={SELECT}
+                    onChange={(name) => { setFailed(false); assign(clip, name || null).catch(() => setFailed(true)); }}
+                    options={[{ value: '', label: 'Not set' }, ...people.map((name) => ({ value: name, label: name }))]} />
+            </div>
+            <p role="alert" className="text-sm text-reject">{failed && "That couldn't be saved. Try again."}</p>
+        </div>
+    );
+}
 
 export function Watch({ library, id }: { library: LibraryState; id: string }) {
     const clips = library.clips ?? [];
@@ -41,6 +58,7 @@ export function Watch({ library, id }: { library: LibraryState; id: string }) {
                         <div className="min-w-0 flex-1 basis-60">
                             <h1 className="text-2xl font-bold tracking-tight [overflow-wrap:anywhere] sm:text-3xl">{clip.title}</h1>
                             <p className="mt-1 text-neutral-400">{when(clip.modified)} · {clip.folder} · {fileSize(clip.size)}</p>
+                            <Uploader key={clip.id} clip={clip} library={library} />
                             {!clip.name.startsWith(clip.title) && <p className="mt-1 text-sm text-neutral-500 [overflow-wrap:anywhere]">{clip.name}</p>}
                         </div>
                         <DownloadLink clip={clip} className="max-sm:w-full" />

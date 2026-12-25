@@ -74,27 +74,37 @@ def test_retries_last_about_three_days(app):
 
 
 @pytest.mark.parametrize(
-    "waiting, expected",
+    "name, processing, waiting, expected",
     [
-        (None, "clip.mp4"),
-        ("other.mp4", "clip.mp4"),
-        ("clip.mp4", "clip_1.mp4"),
-        ("clip_10MB.mp4", "clip_1.mp4"),
+        ("clip.mp4", None, None, "clip.mp4"),
+        ("clip.mp4", None, "other.mp4", "clip.mp4"),
+        ("clip.mp4", None, "clip.mp4", "clip_1.mp4"),
+        ("clip.mp4", None, "clip_10MB.mp4", "clip_1.mp4"),
+        ("clip.mov", "clip.mp4", None, "clip.mov"),
+        # An MKV comes out as an MP4
+        ("clip.mkv", None, None, "clip.mkv"),
+        ("clip.mkv", None, "clip.mp4", "clip_1.mkv"),
+        ("clip.mkv", None, "clip_10MB.mp4", "clip_1.mkv"),
+        ("clip.mkv", "clip.mp4", None, "clip_1.mkv"),
+        ("clip.mp4", "clip.mkv", None, "clip_1.mp4"),
+        ("clip.mp4", None, "clip.mkv", "clip_1.mp4"),
     ],
 )
-def test_new_upload_avoids_names_awaiting_delivery(
-    app, tmp_path, monkeypatch, waiting, expected
+def test_new_upload_avoids_names_in_use(
+    app, tmp_path, monkeypatch, name, processing, waiting, expected
 ):
     for kind in ("UNCOMPRESSED_FOLDER", "COMPRESSED_FOLDER"):
         (tmp_path / kind).mkdir()
         monkeypatch.setitem(app.app.config, kind, str(tmp_path / kind))
     monkeypatch.setattr(app, "is_safe_path", lambda path: True)
+    if processing:
+        (tmp_path / "UNCOMPRESSED_FOLDER" / processing).write_bytes(b"old")
     if waiting:
         (tmp_path / "COMPRESSED_FOLDER" / waiting).write_bytes(b"old")
     part = tmp_path / "upload.part"
     part.write_bytes(b"new")
     file = SimpleNamespace(
-        filename="clip.mp4",
+        filename=name,
         stream=SimpleNamespace(name=str(part)),
         close=lambda: None,
     )
@@ -107,4 +117,5 @@ def test_new_upload_avoids_names_awaiting_delivery(
 
     claimed = asyncio.run(claim())
     assert claimed == str(tmp_path / "UNCOMPRESSED_FOLDER" / expected)
-    assert [p.name for p in (tmp_path / "UNCOMPRESSED_FOLDER").iterdir()] == [expected]
+    left = {p.name for p in (tmp_path / "UNCOMPRESSED_FOLDER").iterdir()}
+    assert left == {expected, processing} - {None}

@@ -167,6 +167,13 @@ else
     fail "audio mix" "$output"
 fi
 
+# Real MKVs through the whole pipeline
+if output=$(docker exec -i titanic_test_quart python - < "$SCRIPT_DIR/mkv_upload.py" 2>/dev/null); then
+    pass "MKV uploads come out as MP4"
+else
+    fail "MKV uploads" "$output"
+fi
+
 # /api/health (authenticated — IS_DEV bypasses token check)
 status=$(curl -s -o /dev/null -w "%{http_code}" "$QUART_URL/api/health")
 [ "$status" = "200" ] && pass "GET /api/health → 200" || fail "GET /api/health" "got $status"

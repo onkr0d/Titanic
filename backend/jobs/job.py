@@ -47,6 +47,8 @@ _ENCODE_PARAMS = {
     "preset": _ENCODE_PRESET,
 }
 
+_MP4_AUDIO = {"aac", "ac3", "alac", "eac3", "flac", "mp3", "opus"}
+
 
 def initialize_firebase():
     """
@@ -389,6 +391,40 @@ def is_h265_video(input_file: str, codec: str | None = None) -> bool:
     return False
 
 
+def _fits_mp4(probe: dict) -> bool:
+    """Whether an MP4 can hold every track. Styled subtitles, for one, would be lost."""
+    streams = probe.get("streams", [])
+    audio = {s.get("codec_name") for s in streams if s.get("codec_type") == "audio"}
+    others = [s.get("codec_type") for s in streams if s.get("codec_type") != "audio"]
+    return others == ["video"] and audio <= _MP4_AUDIO
+
+
+def _move_unencoded(source_file: str, output_file: str) -> str:
+    """Put a finished video at `output_file`, repackaging it if the format changes.
+
+    Returns where it ended up: a clip that can't be repackaged keeps its format.
+    """
+    source_ext = os.path.splitext(source_file)[1]
+    stem, output_ext = os.path.splitext(output_file)
+    if source_ext != output_ext:
+        try:
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-i", source_file, "-map", "0", "-c", "copy",
+                    "-tag:v", "hvc1", "-movflags", "+faststart", output_file,
+                ],
+                capture_output=True, text=True, check=True,
+            )  # fmt: skip
+            os.remove(source_file)
+            return output_file
+        except subprocess.CalledProcessError as e:
+            logger.error("Repackaging failed", extra={"stderr": (e.stderr or "")[-2000:]})
+            remove_quietly(output_file)
+            output_file = stem + source_ext
+    shutil.move(source_file, output_file)
+    return output_file
+
+
 def _encode_full_quality(source_file: str, output_file: str) -> None:
     """CRF-22 HEVC transcode with an ffmpeg-python fallback; raises if both fail."""
     try:
@@ -540,17 +576,21 @@ def _compress_video(
     rec: metrics.JobRecord,
 ) -> list[str]:
     filename = os.path.basename(input_file)
-    output_file = os.path.join(
-        os.path.dirname(os.path.dirname(input_file)), "compressed", filename
-    )
-
-    logger.debug(f"Starting compression check: {input_file} -> {output_file}")
 
     temp_audio_processed = os.path.join(
         os.path.dirname(input_file), f"audio_processed_{filename}"
     )
     audio_processed_file = process_audio_with_rnnoise(input_file, temp_audio_processed)
     source_file = audio_processed_file if audio_processed_file else input_file
+
+    # iPhones can't play MKV.
+    stem, ext = os.path.splitext(filename)
+    if ext.lower() == ".mkv" and _fits_mp4(_probe_quietly(source_file)):
+        filename = f"{stem}.mp4"
+    output_file = os.path.join(
+        os.path.dirname(os.path.dirname(input_file)), "compressed", filename
+    )
+    logger.debug(f"Starting compression check: {input_file} -> {output_file}")
 
     # Shareable-only: skip the full-quality encode; an already-fitting source
     # falls through to the normal pipeline instead.
@@ -582,8 +622,7 @@ def _compress_video(
     # metrics probe's codec when nothing has been rewritten since.
     if is_h265_video(source_file, rec.source_codec if source_file == input_file else None):
         logger.info("Video is already H.265, skipping full-quality re-encode")
-        if source_file != output_file:
-            shutil.move(source_file, output_file)
+        output_file = _move_unencoded(source_file, output_file)
         try:
             if audio_processed_file and input_file != source_file:
                 os.remove(input_file)

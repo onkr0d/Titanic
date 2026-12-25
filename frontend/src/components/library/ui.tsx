@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { SwitchProps } from 'extruded/react';
 import { Download, Film } from 'lucide-react';
 import { cx, KeyLink, Switch } from 'extruded/react';
@@ -27,11 +27,17 @@ export function SwitchRow({ id, hint, children, ...rest }: SwitchProps & { id: s
     );
 }
 
+const POSTER_RETRIES = [2000, 5000, 15_000];
+
 export function Poster({ clip, className, ...rest }: { clip: Clip; className?: string; loading?: 'eager' | 'lazy'; fetchPriority?: 'high' }) {
-    if (!clip.poster) {
+    const [failure, setFailure] = useState({ src: clip.poster, tries: 0 });
+    const tries = failure.src === clip.poster ? failure.tries : 0;
+    if (!clip.poster || tries > POSTER_RETRIES.length) {
         return <span className={cx('well grid place-items-center text-neutral-500', className)}><Film size={24} aria-hidden /></span>;
     }
-    return <img src={clip.poster} alt="" width={640} height={360} decoding="async" className={cx('object-cover', className)} {...rest} />;
+    const onError = () => { setTimeout(() => setFailure({ src: clip.poster, tries: tries + 1 }), POSTER_RETRIES[tries] ?? 0); };
+    // a new key makes the browser ask again
+    return <img key={tries} src={clip.poster} onError={onError} alt="" width={640} height={360} decoding="async" className={cx('object-cover', className)} {...rest} />;
 }
 
 export function Blank({ title, children, action }: { title: string; children: ReactNode; action: ReactNode }) {

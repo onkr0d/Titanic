@@ -30,6 +30,8 @@ export interface Backend {
     libraryGate: Promise<void> | null;
     /** Refuse this many video requests first. */
     videoFailures: number;
+    /** Drop this many thumbnail requests first. */
+    thumbnailFailures: number;
     libraryRequests: number;
     plays: PlayReport[];
     /** Each upload's form fields, with the file as its name and size. */
@@ -104,6 +106,7 @@ async function mockBackend(page: Page, backend: Backend) {
         if (pathname.startsWith('/v/')) {
             return backend.videoFailures-- > 0 ? route.fulfill({ status: 403 }) : serveVideo(route);
         }
+        if (pathname.startsWith('/t/') && backend.thumbnailFailures-- > 0) return route.abort();
         if (pathname.startsWith('/t/')) return route.fulfill({ body: THUMBNAIL, contentType: 'image/jpeg' });
         if (pathname === '/api/plays') {
             backend.plays.push(request.postDataJSON());
@@ -139,7 +142,7 @@ export const test = base.extend<{ backend: Backend }>({
     backend: [async ({ page }, use) => {
         const backend: Backend = {
             clips: Array.from({ length: 70 }, (_, n) => clip(n)),
-            libraryStatus: 200, libraryGate: null, videoFailures: 0, libraryRequests: 0, plays: [], uploads: [], uploadFailures: 0, uploadGate: null, foldersStatus: 200, sentry: [], problems: [],
+            libraryStatus: 200, libraryGate: null, videoFailures: 0, thumbnailFailures: 0, libraryRequests: 0, plays: [], uploads: [], uploadFailures: 0, uploadGate: null, foldersStatus: 200, sentry: [], problems: [],
         };
         await mockBackend(page, backend);
         await use(backend);

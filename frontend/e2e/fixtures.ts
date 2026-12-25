@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { test as base, type Locator, type Page, type Route } from '@playwright/test';
 import type { PlayReport } from '../src/utils/api';
-import type { ApiClip } from '../src/utils/clips';
+import type { ApiClip, Person } from '../src/utils/clips';
 
 export const API = 'https://compress.ivan.boston';
 const VIDEO = readFileSync(new URL('./clip.webm', import.meta.url));
@@ -33,6 +33,11 @@ export interface Backend {
     /** Drop this many thumbnail requests first. */
     thumbnailFailures: number;
     libraryRequests: number;
+    people: Person[];
+    /** Every change of uploader that was sent. */
+    assigned: { path: string; uploader: string | null }[];
+    /** Refuse this many of those first. */
+    assignFailures: number;
     plays: PlayReport[];
     /** Each upload's form fields, with the file as its name and size. */
     uploads: Record<string, string>[];
@@ -108,6 +113,11 @@ async function mockBackend(page: Page, backend: Backend) {
         }
         if (pathname.startsWith('/t/') && backend.thumbnailFailures-- > 0) return route.abort();
         if (pathname.startsWith('/t/')) return route.fulfill({ body: THUMBNAIL, contentType: 'image/jpeg' });
+        if (pathname === '/api/uploader') {
+            if (backend.assignFailures-- > 0) return route.fulfill({ status: 502, json: {}, headers: CORS });
+            backend.assigned.push(request.postDataJSON());
+            return route.fulfill({ status: 204, headers: CORS });
+        }
         if (pathname === '/api/plays') {
             backend.plays.push(request.postDataJSON());
             return route.fulfill({ status: 204, headers: CORS });
@@ -124,7 +134,7 @@ async function mockBackend(page: Page, backend: Backend) {
         if (pathname === '/api/library') {
             backend.libraryRequests++;
             await backend.libraryGate;
-            return route.fulfill({ status: backend.libraryStatus, json: { clips: backend.clips }, headers: CORS });
+            return route.fulfill({ status: backend.libraryStatus, json: { clips: backend.clips, people: backend.people }, headers: CORS });
         }
         const json = {
             '/api/space': { total: 883 * 2 ** 30, used: 250 * 2 ** 30, free: 605 * 2 ** 30 },
@@ -142,7 +152,7 @@ export const test = base.extend<{ backend: Backend }>({
     backend: [async ({ page }, use) => {
         const backend: Backend = {
             clips: Array.from({ length: 70 }, (_, n) => clip(n)),
-            libraryStatus: 200, libraryGate: null, videoFailures: 0, thumbnailFailures: 0, libraryRequests: 0, plays: [], uploads: [], uploadFailures: 0, uploadGate: null, foldersStatus: 200, sentry: [], problems: [],
+            libraryStatus: 200, libraryGate: null, videoFailures: 0, thumbnailFailures: 0, libraryRequests: 0, people: [], assigned: [], assignFailures: 0, plays: [], uploads: [], uploadFailures: 0, uploadGate: null, foldersStatus: 200, sentry: [], problems: [],
         };
         await mockBackend(page, backend);
         await use(backend);

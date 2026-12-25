@@ -283,6 +283,47 @@
             font-size: 0.9rem;
         }
 
+        .person {
+            display: grid;
+            grid-template-columns: 1fr 1.6fr auto auto;
+            gap: 0.5rem;
+            align-items: center;
+            margin-bottom: 0.75rem;
+        }
+
+        .person label {
+            display: flex;
+            align-items: center;
+            gap: 0.4rem;
+            margin: 0;
+            cursor: pointer;
+        }
+
+        .person .btn,
+        .people-actions .btn {
+            padding: 0.5rem 0.85rem;
+            font-size: 0.8rem;
+        }
+
+        .people-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.75rem;
+            margin-bottom: 0.75rem;
+        }
+
+        .btn.btn-plain {
+            background: transparent;
+            color: var(--text-main);
+            border: 1px solid var(--border-color);
+        }
+
+        @media (max-width: 480px) {
+            .person {
+                grid-template-columns: 1fr auto;
+            }
+        }
+
         .hint {
             font-size: 0.72rem;
             color: var(--text-hint);
@@ -442,6 +483,23 @@
 
         <div class="card">
             <div class="card-title">
+                People
+            </div>
+            <p class="card-subtitle">Names for the accounts that upload clips. The library shows the name, never the
+                email.</p>
+
+            <div id="people"></div>
+            <div class="people-actions">
+                <button class="btn btn-plain" onclick="addPerson()">Add Person</button>
+                <button class="btn btn-plain" onclick="document.getElementById('import_file').click()">Import Uploaders</button>
+                <input type="file" id="import_file" accept=".json,application/json" hidden onchange="importUploaders(this)">
+            </div>
+            <p class="hint">Turn off In filter to leave someone out of the library's list of people to filter by. Their
+                clips still show their name. Import fills in older clips from a file, after you've saved the people in it.</p>
+        </div>
+
+        <div class="card">
+            <div class="card-title">
                 Playback Key
             </div>
             <p class="card-subtitle">Signs the links used to watch clips. The VPS needs the same key.</p>
@@ -470,6 +528,7 @@
     <div class="toast" id="toast"></div>
 
     <script>
+        let peopleLoaded = false;
         const fields = ['sentry_dsn', 'sentry_environment', 'sentry_traces_sample_rate', 'default_folder'];
 
         function showToast(message, type) {
@@ -569,6 +628,58 @@
         }
 
 
+        function addPerson(person = { name: '', email: '', hidden: false }) {
+            const row = document.createElement('div');
+            row.className = 'person';
+            const text = (key, placeholder) => {
+                const input = document.createElement('input');
+                input.type = 'text';
+                input.dataset.key = key;
+                input.placeholder = placeholder;
+                input.setAttribute('aria-label', placeholder);
+                input.autocomplete = 'off';
+                input.value = person[key];
+                return input;
+            };
+            const show = document.createElement('label');
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.checked = !person.hidden;
+            show.append(box, 'In filter');
+            const remove = document.createElement('button');
+            remove.className = 'btn btn-danger';
+            remove.textContent = 'Remove';
+            remove.addEventListener('click', () => row.remove());
+            row.append(text('name', 'Name'), text('email', 'Email'), show, remove);
+            document.getElementById('people').append(row);
+        }
+
+        function readPeople() {
+            return [...document.querySelectorAll('.person')].map(row => ({
+                name: row.querySelector('[data-key=name]').value.trim(),
+                email: row.querySelector('[data-key=email]').value.trim(),
+                hidden: !row.querySelector('[type=checkbox]').checked,
+            })).filter(p => p.name || p.email);
+        }
+
+        async function importUploaders(input) {
+            const [file] = input.files;
+            input.value = ''; // so the same file can be picked again
+            if (!file) return;
+            try {
+                const res = await fetch('/api/uploaders/import', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: await file.text(),
+                });
+                const body = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(body.error || "That file isn't a list of uploaders");
+                showToast(`${body.added} clips filled in, ${body.kept} already had an uploader`, 'success');
+            } catch (e) {
+                showToast(e.message, 'error');
+            }
+        }
+
         async function loadFolders() {
             try {
                 const res = await fetch('/api/folders');
@@ -596,6 +707,8 @@
                     }
                 }
                 updateDot(settings);
+                peopleLoaded = true;
+                (settings.people || []).forEach(p => addPerson(p));
             } catch (e) {
                 console.error('Failed to load settings:', e);
             }
@@ -613,6 +726,9 @@
                         body[field] = val === '' ? null : val;
                     }
                 }
+
+                // Left out, the saved people stay as they are.
+                if (peopleLoaded) body.people = readPeople();
 
                 const res = await fetch('/api/settings', {
                     method: 'PUT',

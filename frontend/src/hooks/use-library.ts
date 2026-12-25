@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { auth } from '../firebase';
 import { report } from '../sentry';
-import { getLibrary } from '../utils/api';
-import type { Clip } from '../utils/clips';
+import { getLibrary, setUploader } from '../utils/api';
+import type { Clip, Person } from '../utils/clips';
 
 /** Playback links last 12 hours, and new clips appear while the tab sits open. */
 const STALE_AFTER = 30 * 60_000;
@@ -25,15 +25,19 @@ const rememberAccess = (access: Access) => {
 
 export interface LibraryState {
     clips: Clip[] | null;
+    people: Person[];
     /** The last request failed; `clips` may still hold an earlier answer. */
     unreachable: boolean;
     /** A denied account can only upload. */
     access: Access;
     refresh: () => Promise<Clip[] | null>;
+    /** Shows at once, and goes back if it can't be saved. */
+    assign: (clip: Clip, uploader: string | null) => Promise<void>;
 }
 
 export function useLibrary(): LibraryState {
     const [clips, setClips] = useState<Clip[] | null>(null);
+    const [people, setPeople] = useState<Person[]>([]);
     const [unreachable, setUnreachable] = useState(false);
     const [access, setAccess] = useState(rememberedAccess);
     const fetchedAt = useRef(0);
@@ -42,18 +46,32 @@ export function useLibrary(): LibraryState {
     const refresh = useCallback(() => {
         pending.current ??= getLibrary().then((fresh) => {
             fetchedAt.current = Date.now();
-            setClips(fresh);
+            setClips(fresh?.clips ?? null);
+            setPeople(fresh?.people ?? []);
             const answer = fresh ? 'allowed' : 'denied';
             setAccess(answer);
             rememberAccess(answer);
             setUnreachable(false);
-            return fresh;
+            return fresh?.clips ?? null;
         }).catch((error) => {
             report(error, 'library');
             setUnreachable(true);
             return null;
         }).finally(() => { pending.current = null; });
         return pending.current;
+    }, []);
+
+    const assign = useCallback(async (clip: Clip, uploader: string | null) => {
+        const show = (name: string | null) =>
+            setClips((all) => all && all.map((c) => (c.id === clip.id ? { ...c, uploader: name } : c)));
+        show(uploader);
+        try {
+            await setUploader(clip, uploader);
+        } catch (error) {
+            show(clip.uploader);
+            report(error, 'library');
+            throw error;
+        }
     }, []);
 
     useEffect(() => {
@@ -71,5 +89,5 @@ export function useLibrary(): LibraryState {
         return () => clearInterval(timer);
     }, [unreachable, refresh]);
 
-    return { clips, unreachable, access, refresh };
+    return { clips, people, unreachable, access, refresh, assign };
 }

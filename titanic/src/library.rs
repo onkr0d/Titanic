@@ -16,7 +16,7 @@ use std::time::UNIX_EPOCH;
 use tracing::error;
 
 use crate::error::AppError;
-use crate::{AppState, is_valid_video_file};
+use crate::{AppState, is_valid_video_file, uploaders};
 
 #[derive(Debug, Serialize)]
 pub struct Clip {
@@ -29,11 +29,14 @@ pub struct Clip {
     /// Seconds. Missing for formats other than MP4 and MOV.
     pub duration: Option<f64>,
     pub thumbnail: bool,
+    /// Missing if nobody is known.
+    pub uploader: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct LibraryResponse {
     clips: Vec<Clip>,
+    people: Vec<uploaders::Named>,
 }
 
 struct CachedDuration {
@@ -51,7 +54,7 @@ pub async fn list_clips(
     headers: HeaderMap,
 ) -> Result<Json<LibraryResponse>, AppError> {
     state.auth.verify_token(&headers).await?;
-    let scan = scan_clips(&state).await?;
+    let mut scan = scan_clips(&state).await?;
 
     // One bad entry must not hide the rest. Reported here because the scan's thread
     // doesn't have this request's Sentry hub.
@@ -59,7 +62,8 @@ pub async fn list_clips(
         error!(count = scan.problems.len(), first, "Library scan skipped entries");
     }
 
-    Ok(Json(LibraryResponse { clips: scan.clips }))
+    let people = uploaders::label(&state, &mut scan.clips);
+    Ok(Json(LibraryResponse { clips: scan.clips, people }))
 }
 
 #[derive(Default)]
@@ -173,6 +177,7 @@ fn walk(dir: &Path, folder: &str, scan: &mut Scan) {
                 modified,
                 duration: None,
                 thumbnail: false,
+                uploader: None,
             });
         }
     }

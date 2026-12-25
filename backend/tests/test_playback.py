@@ -113,7 +113,7 @@ def test_library_adds_working_links(client, monkeypatch):
     clips = [{"path": CLIP, "thumbnail": True}, {"path": "a.mp4", "thumbnail": False}]
 
     async def umbrel(path, timeout):
-        return {"clips": clips}
+        return {"clips": clips, "people": [{"name": "Ada", "hidden": True}]}
 
     monkeypatch.setattr(client.app, "_umbrel_get", umbrel)
     status, body = client("GET", "/api/library")
@@ -124,6 +124,7 @@ def test_library_adds_working_links(client, monkeypatch):
     assert second["thumbnail_url"] is None
     assert first["id"] != second["id"]
     assert first["path"] == CLIP
+    assert body["people"] == [{"name": "Ada", "hidden": True}]
 
 
 @pytest.mark.parametrize(
@@ -166,7 +167,7 @@ def test_library_failures_are_reported(client, monkeypatch, caplog):
     def down(*args, **kwargs):
         raise requests.exceptions.ConnectionError("umbrel is down")
 
-    monkeypatch.setattr(requests, "get", down)
+    monkeypatch.setattr(requests, "request", down)
     with caplog.at_level(logging.ERROR):
         assert client("GET", "/api/library")[0] == 502
     assert "umbrel is down" in caplog.text
@@ -180,7 +181,7 @@ def test_slow_umbrel_does_not_hold_up_playback(client, monkeypatch):
         time.sleep(1)
         raise requests.exceptions.Timeout
 
-    monkeypatch.setattr(requests, "get", slow)
+    monkeypatch.setattr(requests, "request", slow)
     uri = playback.link(KEY, "v", "a.mp4")
 
     async def go():

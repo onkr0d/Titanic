@@ -10,6 +10,7 @@ use titanic::config::Config;
 use titanic::playback::PlaybackKey;
 use titanic::settings;
 use titanic::upload::VideoUploader;
+use titanic::uploaders::Uploaders;
 use titanic::AppState;
 
 #[tokio::main]
@@ -67,6 +68,7 @@ async fn serve(config: Config, sentry_guard: settings::SentryGuard) -> Result<()
     let state = Arc::new(AppState {
         auth,
         uploader,
+        uploaders: Uploaders::load(&config.data_dir),
         data_dir: config.data_dir,
         sentry_guard,
         playback_key,

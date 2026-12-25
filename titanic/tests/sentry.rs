@@ -83,6 +83,7 @@ async fn failures_reach_sentry_once_and_without_secrets() {
         sentry_guard: Default::default(),
         playback_key: Some(PlaybackKey::new(&secret).unwrap()),
         durations: Default::default(),
+        uploaders: titanic::uploaders::Uploaders::load(&config.data_dir),
     });
     let app = titanic::build_public_router(state.clone());
     let settings = titanic::build_private_router(state);

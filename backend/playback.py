@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, quote, unquote
 
 MIN_KEY_LENGTH = 32
 LINK_HOURS = 12
+THUMBNAIL_PERIOD = 7 * 24 * 3600
 
 
 def get_key():
@@ -23,8 +24,9 @@ def sign(key, path, exp):
 
 
 def link(key, prefix, clip_path):
-    # Rounded to the hour so a link stays the same between page loads and caches.
-    exp = (int(time.time()) // 3600 + 1 + LINK_HOURS) * 3600
+    # A link stays the same for this long, so browsers can reuse what they've cached.
+    period = THUMBNAIL_PERIOD if prefix == "t" else 3600
+    exp = (int(time.time()) // period + 1) * period + LINK_HOURS * 3600
     path = f"/{prefix}/{clip_path}"
     return f"{quote(path)}?exp={exp}&sig={sign(key, path, exp)}"
 

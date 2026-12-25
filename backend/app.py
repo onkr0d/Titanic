@@ -358,13 +358,19 @@ def _ensure_disk_space(content_length):
         )
 
 
-def _awaiting_delivery(filename):
-    """Whether processing `filename` would overwrite an undelivered output."""
-    folder = app.config["COMPRESSED_FOLDER"]
+def _name_in_use(filename):
+    """Whether processing `filename` would overwrite another upload's output."""
     stem, ext = os.path.splitext(filename)
-    shareable = f"{glob.escape(stem)}_*MB{glob.escape(ext)}"
-    return os.path.exists(os.path.join(folder, filename)) or bool(
-        glob.glob(shareable, root_dir=folder)
+    # An MKV usually comes out as an MP4, so the two can't share a name.
+    exts = {ext, ".mp4", ".mkv", ".MKV"} if ext.lower() in (".mp4", ".mkv") else {ext}
+    names = {stem + e for e in exts}
+    if names & (set(os.listdir(app.config["UNCOMPRESSED_FOLDER"])) - {filename}):
+        return True
+    done = app.config["COMPRESSED_FOLDER"]
+    return any(
+        os.path.exists(os.path.join(done, stem + e))
+        or glob.glob(f"{glob.escape(stem)}_*MB{glob.escape(e)}", root_dir=done)
+        for e in exts
     )
 
 
@@ -407,7 +413,7 @@ def _claim_upload_path(file):
             os.close(fd)
             # Checked after the claim: compress_video writes its output before
             # freeing the input name, so this order can't miss one.
-            if not _awaiting_delivery(os.path.basename(candidate)):
+            if not _name_in_use(os.path.basename(candidate)):
                 break
             os.remove(candidate)
         except FileExistsError:

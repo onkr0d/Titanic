@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import { expect, test } from './fixtures';
+import { dropdown, expect, pick, shows, test } from './fixtures';
 
 const VIDEO = readFileSync(new URL('./clip.webm', import.meta.url));
 const video = (name: string, mimeType = 'video/mp4') => ({ name, mimeType, buffer: VIDEO });
@@ -18,15 +18,15 @@ test('uploads with each clip’s own options', async ({ page, backend }) => {
     await expect(page.getByRole('main').getByRole('status')).toHaveText("2 clips added. 1 file wasn't a video, so it was skipped.");
 
     const a = row(page, 'a.mp4');
-    await expect(a.getByLabel('Folder')).toHaveValue('Subnautica');
-    await a.getByLabel('Folder').selectOption('Minecraft');
-    await a.getByLabel('Small copy for sharing').selectOption('50');
+    await shows(dropdown(a, 'Folder'), 'Subnautica (suggested)');
+    await pick(a, 'Folder', 'Minecraft');
+    await pick(a, 'Small copy for sharing', '50 MB, Discord Nitro Basic');
     await expect(a.getByRole('status')).toHaveText('Already under the cap, so no extra copy');
     await a.getByRole('switch', { name: 'Keep full quality too' }).uncheck();
 
     const b = row(page, 'b.mkv');
     await b.getByRole('switch', { name: 'Smart processing' }).uncheck();
-    await expect(b.getByLabel('Small copy for sharing')).toBeDisabled();
+    await expect(dropdown(b, 'Small copy for sharing')).toBeDisabled();
 
     await page.getByRole('button', { name: 'Upload 2 clips' }).click();
     await expect(page.getByRole('main').getByRole('status')).toHaveText(/^All uploaded/);
@@ -96,15 +96,15 @@ test('an account without the library never sees a trace of it while loading', as
 test('one clip’s options can be copied to the rest', async ({ page, backend }) => {
     await choose(page, [video('a.mp4'), video('b.mp4'), video('c.mp4')]);
     const a = row(page, 'a.mp4');
-    await a.getByLabel('Folder').selectOption('RV There Yet?');
-    await a.getByLabel('Small copy for sharing').selectOption('custom');
+    await pick(a, 'Folder', 'RV There Yet?');
+    await pick(a, 'Small copy for sharing', 'Custom size');
     await a.getByLabel('Size in MB').fill('3000');
     await expect(a.getByRole('status')).toHaveText('The most is 2000 MB.');
     await expect(page.getByRole('button', { name: 'Upload 3 clips' })).toBeDisabled();
     await a.getByLabel('Size in MB').fill('8');
 
     await a.getByRole('button', { name: 'Use these options for every clip' }).click();
-    await expect(row(page, 'c.mp4').getByLabel('Folder')).toHaveValue('RV There Yet?');
+    await shows(dropdown(row(page, 'c.mp4'), 'Folder'), 'RV There Yet?');
     await page.getByRole('button', { name: 'Upload 3 clips' }).click();
     await expect.poll(() => backend.uploads.map((u) => `${u.folder} ${u.targetSizeMb}`)).toEqual(Array(3).fill('RV There Yet? 8'));
 });
@@ -153,14 +153,15 @@ test('still works without the folder list', async ({ page, backend }) => {
     backend.foldersStatus = 502;
     await choose(page, [video('a.mp4')]);
     await expect(page.getByText("Couldn't load the other folders.")).toBeVisible();
-    await expect(row(page, 'a.mp4').getByLabel('Folder')).toHaveValue('Subnautica');
+    await shows(dropdown(row(page, 'a.mp4'), 'Folder'), 'Subnautica (suggested)');
 });
 
 for (const theme of ['dark', 'light'] as const) {
     test(`upload screen is accessible, ${theme}`, async ({ page }) => {
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
         await choose(page, [video('a.mp4'), video('a very long clip name that someone typed out in full because they could.mp4')]);
-        await row(page, 'a.mp4').getByLabel('Small copy for sharing').selectOption('20');
+        await pick(row(page, 'a.mp4'), 'Small copy for sharing', '20 MB, Discord free');
+        await dropdown(row(page, 'a.mp4'), 'Folder').click();
         const { violations } = await new AxeBuilder({ page }).analyze();
         expect(violations.map((v) => [v.id, v.nodes.map((n) => n.html.slice(0, 120))])).toEqual([]);
         expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);

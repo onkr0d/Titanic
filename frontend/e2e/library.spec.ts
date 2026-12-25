@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { clip, expect, test } from './fixtures';
+import { clip, dropdown, expect, pick, shows, test } from './fixtures';
 
 const card = (page: Page, n: number) => page.getByRole('link', { name: `clip number ${n}`, exact: true });
 const video = (page: Page) => page.evaluate(() => {
@@ -32,15 +32,15 @@ test('search, folders and sorting', async ({ page }) => {
     await expect(page.getByLabel('Search clips')).toBeFocused();
 
     // A folder includes its subfolders.
-    await page.getByLabel('Folder').selectOption('Minecraft');
+    await pick(page, 'Folder', 'Minecraft');
     await expect(count).toHaveText('28 clips');
-    await page.getByLabel('Folder').selectOption('Minecraft/uncompressed');
+    await pick(page, 'Folder', 'Minecraft / uncompressed');
     await expect(count).toHaveText('14 clips');
 });
 
 test('coming back keeps filters, focus and scroll position', async ({ page }) => {
     await page.goto('/');
-    await page.getByLabel('Sort by').selectOption('name');
+    await pick(page, 'Sort by', 'Name');
     await expect(page.getByRole('region', { name: 'All clips' })).toBeVisible(); // re-sorted
     const link = card(page, 40);
     await link.scrollIntoViewIfNeeded();
@@ -52,7 +52,7 @@ test('coming back keeps filters, focus and scroll position', async ({ page }) =>
 
     await page.goBack();
     await expect(link).toBeFocused();
-    await expect(page.getByLabel('Sort by')).toHaveValue('name');
+    await shows(dropdown(page, 'Sort by'), 'Name');
     expect(Math.abs(await top() - before)).toBeLessThan(4);
 });
 
@@ -75,8 +75,16 @@ test('player controls and keys', async ({ page }) => {
     expect((await video(page)).time).toBeLessThan(8);
     await page.keyboard.press('m');
     expect((await video(page)).muted).toBe(true);
-    await page.getByLabel('Speed').selectOption('2');
+    await pick(page, 'Speed', '2×');
     expect((await video(page)).rate).toBe(2);
+
+    // The open list has the keyboard to itself.
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('m');
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Enter');
+    expect(await video(page)).toMatchObject({ rate: 0.25, muted: true, paused: true });
+    await expect(dropdown(page, 'Speed')).toBeFocused();
     await page.getByRole('button', { name: 'Play', exact: true }).click();
     await playing(page);
 });

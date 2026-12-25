@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import * as Sentry from '@sentry/react';
 import { Cast, Maximize, Pause, Play, Volume2, VolumeX } from 'lucide-react';
-import { cx, Key, Panel, Select, Slider } from 'extruded/react';
+import { cx, Key, Listbox, Panel, Slider } from 'extruded/react';
 import { report } from '../../sentry';
 import { clock, spoken, type Clip } from '../../utils/clips';
 import { Viewing } from '../../utils/plays';
@@ -218,7 +218,6 @@ export function Player({ clip, refresh }: { clip: Clip; refresh: () => Promise<C
     const onKeyDown = (e: KeyboardEvent) => {
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         const el = e.target as HTMLElement;
-        if (el.tagName === 'SELECT') return;
         if (e.key === ' ' && el.tagName === 'BUTTON') return;
         const isVolume = el.dataset.volume !== undefined;
         const run: Record<string, () => void> = {
@@ -286,10 +285,9 @@ export function Player({ clip, refresh }: { clip: Clip; refresh: () => Promise<C
                                 className="h-11 w-20"
                             />
                         </div>
-                        <Select aria-label="Speed" className={cx(SELECT, 'max-sm:mr-auto')} value={speed}
-                            onChange={(e) => { const s = +e.target.value; setSpeed(s); video.current!.playbackRate = s; }}>
-                            {SPEEDS.map((s) => <option key={s} value={s}>{s}×</option>)}
-                        </Select>
+                        <Listbox label="Speed" className={cx(SELECT, 'max-sm:mr-auto')} value={speed}
+                            onChange={(s) => { setSpeed(s); video.current!.playbackRate = s; }}
+                            options={SPEEDS.map((s) => ({ value: s, label: `${s}×` }))} />
                         {canCast && (
                             <Key size={44} onClick={() => video.current!.remote.prompt().catch(() => { /* closed without picking a TV */ })} aria-label="Play on TV"><Cast size={18} aria-hidden /></Key>
                         )}

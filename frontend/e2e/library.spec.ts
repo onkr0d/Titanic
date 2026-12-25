@@ -115,13 +115,73 @@ test('recovers when a link has stopped working', async ({ page, backend }) => {
     await expect(page.getByRole('alert')).toBeHidden();
 });
 
+test('keeps trying through a dropped connection, and carries on from the same spot', async ({ page, backend }) => {
+    await page.goto('/');
+    await card(page, 2).click();
+    await playing(page, 1);
+    await page.evaluate(() => { document.querySelector('video')!.currentTime = 20; });
+    await playing(page, 20.3);
+    backend.videoFailures = 2;
+    backend.libraryStatus = 502;
+    await page.evaluate(() => {
+        const v = document.querySelector('video')!;
+        Object.defineProperty(v, 'error', { configurable: true, value: { code: 2, message: 'dropped' } });
+        v.dispatchEvent(new Event('error'));
+        delete (v as { error?: unknown }).error;
+    });
+    await expect(page.getByText('Trying again…')).toBeVisible();
+    await playing(page, 20);
+    await expect(page.getByText('Trying again…')).toBeHidden();
+    await expect(page.getByRole('alert')).toBeHidden();
+});
+
 test("says so when a clip can't play", async ({ page, backend }) => {
     backend.videoFailures = Infinity;
     await page.goto('/');
     await card(page, 2).click();
-    await expect(page.getByRole('alert')).toHaveText(/couldn't play/);
-    expect(backend.libraryRequests).toBe(2);
+    await expect(page.getByRole('alert')).toHaveText(/couldn't play/, { timeout: 20_000 });
     await expect.poll(() => backend.sentry.filter((e) => e.includes("Clip didn't play") && e.includes('clip number 2.mp4')).length).toBe(1);
+
+    backend.videoFailures = 0;
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await playing(page);
+    await expect(page.getByRole('alert')).toBeHidden();
+});
+
+test('a thumbnail that fails is asked for again', async ({ page, backend }) => {
+    backend.clips = [clip(0)];
+    backend.thumbnailFailures = 1;
+    await page.goto('/');
+    await expect(card(page, 0)).toBeVisible();
+    await expect.poll(() => page.locator('li img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    expect(backend.thumbnailFailures).toBeLessThan(0);
+});
+
+test('full screen turns sideways', async ({ page }) => {
+    await page.addInitScript(() => {
+        const locks: string[] = [];
+        Object.assign(window, { locks });
+        ScreenOrientation.prototype.lock = async (to: string) => { locks.push(`${to}, full screen: ${!!document.fullscreenElement}`); };
+    });
+    await page.goto('/');
+    await card(page, 2).click();
+    await playing(page);
+    await page.getByRole('button', { name: 'Full screen' }).click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { locks: string[] }).locks)).toEqual(['landscape, full screen: true']);
+});
+
+test('stalls reach Sentry', async ({ page, backend }) => {
+    await page.goto('/');
+    await card(page, 3).click();
+    await playing(page, 0.5);
+    await page.evaluate(async () => {
+        const v = document.querySelector('video')!;
+        v.dispatchEvent(new Event('waiting'));
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        v.dispatchEvent(new Event('playing'));
+    });
+    await page.evaluate(() => dispatchEvent(new Event('pagehide')));
+    await expect.poll(() => backend.sentry.some((e) => e.includes('Clip stalled')), { timeout: 15_000 }).toBe(true);
 });
 
 test('home server offline, then back', async ({ page, backend }) => {

@@ -9,14 +9,25 @@ import { SELECT } from './classes';
 
 const SPEEDS = [0.25, 0.5, 1, 1.5, 2];
 const REPORT_EVERY = 30_000;
+/** Long enough to ride out a phone losing signal for a moment. */
+const RETRY_DELAYS = [0, 1000, 3000, 6000];
+const SHORTEST_STALL = 250;
 type IOSVideo = HTMLVideoElement & { webkitEnterFullscreen?: () => void };
+type LockableOrientation = ScreenOrientation & { lock?: (orientation: 'landscape' | 'portrait') => Promise<void> };
+
+function network() {
+    const { connection } = navigator as Navigator & { connection?: { type?: string; effectiveType?: string } };
+    return { 'network.connection.type': connection?.type, 'network.connection.effective_type': connection?.effectiveType };
+}
 
 /** `clip` must not change for a mounted player; key it by the clip's ID. */
 export function Player({ clip, refresh }: { clip: Clip; refresh: () => Promise<Clip[] | null> }) {
     const video = useRef<HTMLVideoElement>(null);
     const region = useRef<HTMLDivElement>(null);
     const viewing = useRef<Viewing>(null);
-    const retriedAt = useRef<number>(null);
+    const position = useRef(0);
+    const retries = useRef(0);
+    const failedAt = useRef(0);
     // Kept from the first render: the library refreshes its links, and a new one would restart the video.
     const [src, setSrc] = useState(clip.src);
     const [playing, setPlaying] = useState(false);
@@ -26,7 +37,7 @@ export function Player({ clip, refresh }: { clip: Clip; refresh: () => Promise<C
     const [muted, setMuted] = useState(false);
     const [speed, setSpeed] = useState(1);
     const [canCast, setCanCast] = useState(false);
-    const [failed, setFailed] = useState(false);
+    const [trouble, setTrouble] = useState<'retrying' | 'failed' | null>(null);
 
     useEffect(() => {
         const v = video.current!;
@@ -62,39 +73,90 @@ export function Player({ clip, refresh }: { clip: Clip; refresh: () => Promise<C
         const v = video.current!;
         const span = Sentry.startInactiveSpan({
             name: 'Load clip', op: 'media.load', forceTransaction: true,
-            attributes: { 'clip.id': clip.id, 'clip.bytes': clip.size },
+            attributes: { 'clip.id': clip.id, 'clip.bytes': clip.size, ...network() },
         });
-        const end = () => span.end();
-        v.addEventListener('loadeddata', end, { once: true });
-        return () => v.removeEventListener('loadeddata', end);
+        let done = false;
+        const end = (loaded: boolean) => {
+            if (done) return;
+            done = true;
+            span.setAttribute('clip.loaded', loaded);
+            span.end();
+        };
+        const onLoaded = () => end(true);
+        v.addEventListener('loadeddata', onLoaded, { once: true });
+        return () => {
+            v.removeEventListener('loadeddata', onLoaded);
+            end(false); // they gave up waiting
+        };
         // eslint-disable-next-line react-hooks/exhaustive-deps -- measured once, when the player opens
     }, []);
 
-    const onError = async () => {
-        const v = video.current;
-        const error = v?.error;
-        if (!v || !error) return;
-        if (retriedAt.current === null) {
-            // An expired link or a dropped connection both recover with a fresh one.
-            retriedAt.current = v.currentTime;
-            const fresh = (await refresh())?.find((c) => c.id === clip.id);
-            if (fresh && video.current) {
-                if (fresh.src === src) video.current.load(); else setSrc(fresh.src);
-                return;
+    // Pauses to load more, once a clip is already playing.
+    useEffect(() => {
+        const v = video.current!;
+        let since = 0;
+        const start = () => { if (v.currentTime > 0 && !v.seeking) since ||= Date.now(); };
+        const end = () => {
+            if (since && Date.now() - since >= SHORTEST_STALL) {
+                Sentry.startInactiveSpan({
+                    name: 'Clip stalled', op: 'media.stall', forceTransaction: true, startTime: since,
+                    attributes: { 'clip.id': clip.id, 'clip.bytes': clip.size, 'clip.position': position.current, ...network() },
+                }).end();
             }
-        }
-        setFailed(true);
+            since = 0;
+        };
+        const ends = ['playing', 'pause', 'seeking', 'error'];
+        v.addEventListener('waiting', start);
+        ends.forEach((event) => v.addEventListener(event, end));
+        return () => {
+            v.removeEventListener('waiting', start);
+            ends.forEach((event) => v.removeEventListener(event, end));
+            end();
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- `clip` doesn't change while mounted
+    }, []);
+
+    // An expired link or a dropped connection both recover with a fresh one.
+    const reload = async (delay: number) => {
+        setTrouble('retrying');
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        const fresh = (await refresh())?.find((c) => c.id === clip.id);
+        if (!video.current) return;
+        if (!fresh || fresh.src === src) video.current.load(); else setSrc(fresh.src);
+    };
+
+    const onError = () => {
+        const error = video.current?.error;
+        if (!error) return;
+        failedAt.current = position.current;
+        const delay = RETRY_DELAYS[retries.current++];
+        if (delay !== undefined) return void reload(delay);
+        setTrouble('failed');
         report(new Error(`Clip didn't play (media error ${error.code})`), 'player', {
-            clip: clip.name, folder: clip.folder, position: retriedAt.current, message: error.message,
+            clip: clip.name, folder: clip.folder, position: position.current, message: error.message, ...network(),
         });
+    };
+
+    const tryAgain = () => {
+        retries.current = 1;
+        void reload(0);
+    };
+
+    const onTimeUpdate = (v: HTMLVideoElement) => {
+        setNow(v.currentTime);
+        viewing.current?.tick(v);
+        if (v.readyState < v.HAVE_CURRENT_DATA) return; // reloading rewinds to 0
+        position.current = v.currentTime;
+        // Getting past the spot that failed, so a damaged file can't retry forever.
+        if (Math.abs(position.current - failedAt.current) > 5) retries.current = 0;
     };
 
     const onLoadedMetadata = () => {
         const v = video.current!;
         setLength(v.duration);
         v.playbackRate = speed;
-        if (retriedAt.current !== null) {
-            v.currentTime = retriedAt.current;
+        if (retries.current > 0) {
+            v.currentTime = position.current;
             v.play().catch(() => { /* the play button is right there */ });
         }
     };
@@ -105,7 +167,11 @@ export function Player({ clip, refresh }: { clip: Clip; refresh: () => Promise<C
     const mute = () => { const v = video.current!; v.muted = !v.muted; };
     const fullscreen = () => {
         const v = video.current as IOSVideo;
-        if (v.requestFullscreen) v.requestFullscreen().catch(() => { /* not allowed here */ }); else v.webkitEnterFullscreen?.();
+        if (!v.requestFullscreen) return v.webkitEnterFullscreen?.();
+        // Turns the picture sideways even when the phone's rotation is locked. Leaving full screen undoes it.
+        v.requestFullscreen()
+            .then(() => (screen.orientation as LockableOrientation | undefined)?.lock?.(v.videoHeight > v.videoWidth ? 'portrait' : 'landscape'))
+            .catch(() => { /* not allowed here, or not a phone */ });
     };
 
     // Only while focus is in the player, so letters never clash with a screen reader or the search box.
@@ -133,13 +199,20 @@ export function Player({ clip, refresh }: { clip: Clip; refresh: () => Promise<C
                     aria-label={clip.title} onClick={toggle} onDoubleClick={fullscreen}
                     onPlay={() => setPlaying(true)}
                     onPause={(e) => { setPlaying(false); viewing.current?.flush(e.currentTarget); }}
-                    onTimeUpdate={(e) => { setNow(e.currentTarget.currentTime); viewing.current?.tick(e.currentTarget); }}
+                    onLoadedData={() => setTrouble(null)}
+                    onTimeUpdate={(e) => onTimeUpdate(e.currentTarget)}
                     onLoadedMetadata={onLoadedMetadata}
                     onVolumeChange={(e) => { setMuted(e.currentTarget.muted); setVolume(e.currentTarget.volume); }}
                     onError={onError}
                     className="aspect-video max-h-[70svh] w-full cursor-pointer rounded-[12px] bg-black object-contain"
                 />
-                {failed && <p role="alert" className="px-2 pt-3 text-reject">This clip couldn't play here. Try downloading it instead.</p>}
+                {trouble === 'retrying' && <p role="status" className="px-2 pt-3 text-neutral-400">Having trouble loading this clip. Trying again…</p>}
+                {trouble === 'failed' && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 px-2 pt-3">
+                        <p role="alert" className="text-reject">This clip couldn't play here. Try again, or download it instead.</p>
+                        <Key className="min-h-11" onClick={tryAgain}>Try again</Key>
+                    </div>
+                )}
 
                 <div className="flex items-center gap-3 px-1 pt-3 sm:px-2">
                     <span className="num min-w-10 text-sm text-neutral-300">{clock(now)}</span>

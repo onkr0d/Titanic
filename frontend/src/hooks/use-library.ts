@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { auth } from '../firebase';
 import { report } from '../sentry';
 import { getLibrary, setUploader } from '../utils/api';
-import type { Clip } from '../utils/clips';
+import type { Clip, Person } from '../utils/clips';
 
 /** Playback links last 12 hours, and new clips appear while the tab sits open. */
 const STALE_AFTER = 30 * 60_000;
@@ -25,8 +25,7 @@ const rememberAccess = (access: Access) => {
 
 export interface LibraryState {
     clips: Clip[] | null;
-    /** Everyone whose name can be shown. */
-    people: string[];
+    people: Person[];
     /** The last request failed; `clips` may still hold an earlier answer. */
     unreachable: boolean;
     /** A denied account can only upload. */
@@ -38,7 +37,7 @@ export interface LibraryState {
 
 export function useLibrary(): LibraryState {
     const [clips, setClips] = useState<Clip[] | null>(null);
-    const [people, setPeople] = useState<string[]>([]);
+    const [people, setPeople] = useState<Person[]>([]);
     const [unreachable, setUnreachable] = useState(false);
     const [access, setAccess] = useState(rememberedAccess);
     const fetchedAt = useRef(0);

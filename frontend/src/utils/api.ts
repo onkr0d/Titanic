@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { getToken } from "firebase/app-check";
 import { appCheck, auth } from '../firebase';
-import { toClip, type ApiClip, type Clip } from './clips';
+import { toClip, type ApiClip, type Clip, type Person } from './clips';
 import type { ShareableConfig } from './shareable';
 
 // if in dev, use the emulator
@@ -87,8 +87,7 @@ export const getDiskSpace = async (): Promise<DiskSpaceInfo | null> => {
 
 export interface LibraryContents {
     clips: Clip[];
-    /** Names that clips can be filtered by and given to. */
-    people: string[];
+    people: Person[];
 }
 
 /** Null if this account isn't allowed to see the library. */
@@ -98,7 +97,7 @@ export const getLibrary = async (): Promise<LibraryContents | null> => {
     if (!response.ok) {
         throw new Error(`Failed to fetch library (HTTP ${response.status})`);
     }
-    const { clips, people = [] }: { clips: ApiClip[]; people?: string[] } = await response.json();
+    const { clips, people = [] }: { clips: ApiClip[]; people?: Person[] } = await response.json();
     return { clips: clips.map((clip) => toClip(clip, API_ORIGIN)), people };
 };
 

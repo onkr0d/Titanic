@@ -72,6 +72,7 @@ export function Library({ library, filters, onFilters }: {
 }) {
     const { people, unreachable, refresh } = library;
     const clips = useMemo(() => library.clips ?? [], [library.clips]);
+    const uploaders = people.filter((p) => !p.hidden);
     const folders = useMemo(() => foldersOf(clips), [clips]);
     // typing stays responsive while a big grid catches up
     const { query: q, folder, uploader, sort, limit } = useDeferredValue(filters);
@@ -132,9 +133,9 @@ export function Library({ library, filters, onFilters }: {
                     <Listbox label="Folder" value={filters.folder} onChange={(folder) => set({ folder })}
                         className={cx(SELECT, 'min-w-0 shrink max-sm:flex-1 sm:max-w-56')}
                         options={[{ value: '', label: 'All folders' }, ...folders.map((f) => ({ value: f, label: f.replace(/\//g, ' / ') }))]} />
-                    {people.length > 0 && (
+                    {uploaders.length > 0 && (
                         <Listbox label="Uploaded by" value={filters.uploader} onChange={(uploader) => set({ uploader })} className={SELECT}
-                            options={[{ value: '', label: 'Everyone' }, ...people.map((name) => ({ value: name, label: name }))]} />
+                            options={[{ value: '', label: 'Everyone' }, ...uploaders.map(({ name }) => ({ value: name, label: name }))]} />
                     )}
                     <Listbox<Filters['sort']> label="Sort by" value={filters.sort} onChange={(sort) => set({ sort })} className={SELECT}
                         options={[{ value: 'newest', label: 'Newest' }, { value: 'longest', label: 'Longest' }, { value: 'name', label: 'Name' }]} />

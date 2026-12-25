@@ -74,10 +74,17 @@ fn people(state: &AppState) -> Vec<Person> {
     Settings::load(&Settings::file_path(&state.data_dir)).people.unwrap_or_default()
 }
 
-/// Puts names on the clips and returns everyone who can be shown. Hidden people's names never leave.
-pub(crate) fn label(state: &AppState, clips: &mut [library::Clip]) -> Vec<String> {
-    let mut people = people(state);
-    people.retain(|p| !p.hidden);
+/// A person as the library sees them.
+#[derive(Debug, Serialize)]
+pub struct Named {
+    name: String,
+    /// Left out of the filter.
+    hidden: bool,
+}
+
+/// Puts names on the clips and returns everyone who has one.
+pub(crate) fn label(state: &AppState, clips: &mut [library::Clip]) -> Vec<Named> {
+    let people = people(state);
     let by_clip = state.uploaders.all();
     for clip in clips {
         clip.uploader = by_clip
@@ -85,7 +92,7 @@ pub(crate) fn label(state: &AppState, clips: &mut [library::Clip]) -> Vec<String
             .and_then(|email| people.iter().find(|p| p.email == *email))
             .map(|p| p.name.clone());
     }
-    people.into_iter().map(|p| p.name).collect()
+    people.into_iter().map(|p| Named { name: p.name, hidden: p.hidden }).collect()
 }
 
 #[derive(Deserialize)]
@@ -108,7 +115,7 @@ pub async fn assign(
         Some(name) => Some(
             people(&state)
                 .into_iter()
-                .find(|p| !p.hidden && p.name == name)
+                .find(|p| p.name == name)
                 .ok_or_else(|| AppError::NotFound("Nobody has that name".into()))?
                 .email,
         ),

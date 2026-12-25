@@ -113,7 +113,7 @@ def test_library_adds_working_links(client, monkeypatch):
     clips = [{"path": CLIP, "thumbnail": True}, {"path": "a.mp4", "thumbnail": False}]
 
     async def umbrel(path, timeout):
-        return {"clips": clips, "people": ["Ada"]}
+        return {"clips": clips, "people": [{"name": "Ada", "hidden": True}]}
 
     monkeypatch.setattr(client.app, "_umbrel_get", umbrel)
     status, body = client("GET", "/api/library")
@@ -124,7 +124,7 @@ def test_library_adds_working_links(client, monkeypatch):
     assert second["thumbnail_url"] is None
     assert first["id"] != second["id"]
     assert first["path"] == CLIP
-    assert body["people"] == ["Ada"]
+    assert body["people"] == [{"name": "Ada", "hidden": True}]
 
 
 @pytest.mark.parametrize(

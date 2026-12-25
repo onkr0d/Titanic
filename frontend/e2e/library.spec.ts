@@ -39,13 +39,20 @@ test('search, folders and sorting', async ({ page }) => {
 });
 
 test('uploader names, filter and correction', async ({ page, backend }) => {
-    backend.people = ['Ada', 'Bo'];
-    backend.clips = backend.clips.map((c, n) => ({ ...c, uploader: n % 3 === 2 ? null : backend.people[n % 3] }));
+    backend.people = [{ name: 'Ada', hidden: false }, { name: 'Bo', hidden: false }, { name: 'Cy', hidden: true }];
+    const uploader = ['Ada', 'Bo', null];
+    backend.clips = backend.clips.map((c, n) => ({ ...c, uploader: n === 5 ? 'Cy' : uploader[n % 3] }));
     await page.goto('/');
     const count = page.getByRole('main').getByRole('status');
     const item = (n: number) => page.getByRole('listitem').filter({ has: card(page, n) });
     await expect(item(1)).toContainText('uploaded by Bo');
     await expect(item(2)).not.toContainText('uploaded by');
+
+    // Hidden from the filter, but still on the clip.
+    await expect(item(5)).toContainText('uploaded by Cy');
+    await dropdown(page, 'Uploaded by').click();
+    await expect(page.getByRole('option')).toHaveText(['Everyone', 'Ada', 'Bo']);
+    await page.keyboard.press('Escape');
 
     await pick(page, 'Uploaded by', 'Ada');
     await expect(count).toHaveText('24 clips');
@@ -62,6 +69,8 @@ test('uploader names, filter and correction', async ({ page, backend }) => {
     await shows(dropdown(main, 'Uploaded by'), 'Ada');
     await pick(main, 'Uploaded by', 'Bo');
     await expect.poll(() => backend.assigned).toEqual([{ path: 'RV There Yet?/clip number 3.mp4', uploader: 'Bo' }]);
+    await pick(main, 'Uploaded by', 'Cy');
+    await expect.poll(() => backend.assigned.at(-1)!.uploader).toBe('Cy');
     await pick(main, 'Uploaded by', 'Not set');
     await expect.poll(() => backend.assigned.at(-1)!.uploader).toBeNull();
 

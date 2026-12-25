@@ -251,7 +251,7 @@ print(next(c["uploader"] for c in json.load(sys.stdin)["clips"] if c["name"] == 
 got=$(uploader)
 [ "$got" = "Ada" ] && pass "an upload carries its uploader's name" || fail "uploader's name" "got $got"
 body=$(curl -sf "$CADDY_URL/api/library")
-echo "$body" | grep -qE 'Guest|@example' && fail "library" "leaks a hidden person or an email" || pass "hidden people and emails stay out of the library"
+echo "$body" | grep -q '@example' && fail "library" "leaks an email" || pass "emails stay out of the library"
 status=$(code -X PUT "$CADDY_URL/api/uploader" -H "Content-Type: application/json" -d '{"path": "E2ETestFolder/test_upload.mp4", "uploader": null}')
 got=$(uploader)
 [ "$status $got" = "204 None" ] && pass "the uploader can be changed" || fail "changing the uploader" "got $status $got"

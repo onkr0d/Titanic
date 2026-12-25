@@ -14,6 +14,9 @@ export interface ApiClip {
     uploader?: string | null;
 }
 
+/** Someone who uploads clips. A hidden one isn't in the filter. */
+export interface Person { name: string; hidden: boolean }
+
 export interface Clip {
     id: string;
     name: string;

@@ -613,13 +613,16 @@ async fn clips_show_who_uploaded_them() {
     let imported = send(&private, import(list)).await;
     assert_eq!(imported.json(), json!({"added": 2, "kept": 1}));
 
-    // The hidden person's name is nowhere, and no email leaves the Umbrel.
+    // Hiding someone from the filter keeps their name on clips, and no email leaves the Umbrel.
+    let everyone = json!([
+        {"name": "Me", "hidden": false}, {"name": "Friend", "hidden": false}, {"name": "Guest", "hidden": true}
+    ]);
     let (shown, by_clip) = names(&public).await;
-    assert_eq!(shown, json!(["Me", "Friend"]));
-    assert_eq!(by_clip, json!({"friend.mp4": "Friend", "guest.mp4": null, "mine.mp4": "Me", "old.mp4": null}));
+    assert_eq!(shown, everyone);
+    assert_eq!(by_clip, json!({"friend.mp4": "Friend", "guest.mp4": "Guest", "mine.mp4": "Me", "old.mp4": null}));
     for uri in ["/api/library", "/api/settings"] {
         let body = String::from_utf8(get_uri(&public, uri).await.body).unwrap();
-        assert!(!body.contains("Guest") && !body.contains('@'), "{uri}: {body}");
+        assert!(!body.contains('@'), "{uri}: {body}");
     }
 
     let assign = |path: &str, who: Value| {
@@ -628,26 +631,26 @@ async fn clips_show_who_uploaded_them() {
     for (path, who, expected) in [
         ("old.mp4", json!("Friend"), StatusCode::NO_CONTENT),
         ("mine.mp4", Value::Null, StatusCode::NO_CONTENT),
-        ("old.mp4", json!("Guest"), StatusCode::NOT_FOUND),
+        ("friend.mp4", json!("Guest"), StatusCode::NO_CONTENT),
         ("old.mp4", json!("Nobody"), StatusCode::NOT_FOUND),
         ("gone.mp4", json!("Me"), StatusCode::NOT_FOUND),
         ("../data/settings.json", json!("Me"), StatusCode::NOT_FOUND),
     ] {
         assert_eq!(send(&public, assign(path, who)).await.status, expected, "{path}");
     }
-    let expected = json!({"friend.mp4": "Friend", "guest.mp4": null, "mine.mp4": null, "old.mp4": "Friend"});
+    let expected = json!({"friend.mp4": "Guest", "guest.mp4": "Guest", "mine.mp4": null, "old.mp4": "Friend"});
     assert_eq!(names(&public).await.1, expected);
 
     // Survives a restart.
     let saved = std::fs::read_to_string(tmp.path().join("data/uploaders.json")).unwrap();
     assert_eq!(
         serde_json::from_str::<Value>(&saved).unwrap(),
-        json!({"friend.mp4": "friend@example.com", "guest.mp4": "guest@example.com", "old.mp4": "friend@example.com"})
+        json!({"friend.mp4": "guest@example.com", "guest.mp4": "guest@example.com", "old.mp4": "friend@example.com"})
     );
 
     // Saving other settings leaves people alone; nonsense is refused.
     send(&private, json_request(Method::PUT, "/api/settings", json!({"default_folder": "Games"}))).await;
-    assert_eq!(names(&public).await.0, json!(["Me", "Friend"]));
+    assert_eq!(names(&public).await.0, everyone);
     for people in [
         json!([{"email": "a@b.c", "name": " "}]),
         json!([{"email": "nope", "name": "A"}]),

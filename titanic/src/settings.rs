@@ -38,7 +38,7 @@ pub struct Settings {
 pub struct Person {
     pub email: String,
     pub name: String,
-    /// Keeps them out of the library: no name on their clips, not in the filter.
+    /// Leaves them out of the library's filter. Their clips still show their name.
     #[serde(default)]
     pub hidden: bool,
 }

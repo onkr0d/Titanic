@@ -31,7 +31,7 @@ For instructions on how to run this service as part of the unified development e
 - **Firebase Authentication**: Verifies JWT tokens from your Firebase project
 - **Video Upload**: Receives compressed videos and saves them to your Plex media directory
 - **Library**: Lists the saved clips with their length and whether they have a thumbnail
-- **Uploaders**: Remembers who uploaded each clip. The settings page gives accounts a name and can keep someone out of the library
+- **Uploaders**: Remembers who uploaded each clip. The settings page gives accounts a name and picks who the library can be filtered by
 - **Thumbnails**: Makes one for each upload, and for any clip that turns up without one, such as after a rename
 - **Playback**: Serves clips and thumbnails through signed links that expire. The signing key is created on first start; copy it from the settings page to the VPS
 - **Health Checks**: Docker health checks for monitoring

@@ -29,15 +29,14 @@ pub struct Clip {
     /// Seconds. Missing for formats other than MP4 and MOV.
     pub duration: Option<f64>,
     pub thumbnail: bool,
-    /// Missing if nobody is known, or they're hidden.
+    /// Missing if nobody is known.
     pub uploader: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct LibraryResponse {
     clips: Vec<Clip>,
-    /// Names that can be shown and assigned.
-    people: Vec<String>,
+    people: Vec<uploaders::Named>,
 }
 
 struct CachedDuration {

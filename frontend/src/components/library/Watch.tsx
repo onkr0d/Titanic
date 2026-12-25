@@ -20,7 +20,7 @@ function Uploader({ clip, library: { people, assign } }: { clip: Clip; library: 
                 <span aria-hidden>Uploaded by</span>
                 <Listbox label="Uploaded by" value={clip.uploader ?? ''} className={SELECT}
                     onChange={(name) => { setFailed(false); assign(clip, name || null).catch(() => setFailed(true)); }}
-                    options={[{ value: '', label: 'Not set' }, ...people.map((name) => ({ value: name, label: name }))]} />
+                    options={[{ value: '', label: 'Not set' }, ...people.map(({ name }) => ({ value: name, label: name }))]} />
             </div>
             <p role="alert" className="text-sm text-reject">{failed && "That couldn't be saved. Try again."}</p>
         </div>

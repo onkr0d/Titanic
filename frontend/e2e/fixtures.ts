@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { test as base, type Locator, type Page, type Route } from '@playwright/test';
 import type { PlayReport } from '../src/utils/api';
-import type { ApiClip } from '../src/utils/clips';
+import type { ApiClip, Person } from '../src/utils/clips';
 
 export const API = 'https://compress.ivan.boston';
 const VIDEO = readFileSync(new URL('./clip.webm', import.meta.url));
@@ -33,8 +33,7 @@ export interface Backend {
     /** Drop this many thumbnail requests first. */
     thumbnailFailures: number;
     libraryRequests: number;
-    /** Names the library can show. */
-    people: string[];
+    people: Person[];
     /** Every change of uploader that was sent. */
     assigned: { path: string; uploader: string | null }[];
     /** Refuse this many of those first. */

@@ -494,8 +494,8 @@
                 <button class="btn btn-plain" onclick="document.getElementById('import_file').click()">Import Uploaders</button>
                 <input type="file" id="import_file" accept=".json,application/json" hidden onchange="importUploaders(this)">
             </div>
-            <p class="hint">Turn off Show to keep someone out of the library: they aren't in the filter, and their clips
-                have no name. Import fills in older clips from a file, after you've saved the people in it.</p>
+            <p class="hint">Turn off In filter to leave someone out of the library's list of people to filter by. Their
+                clips still show their name. Import fills in older clips from a file, after you've saved the people in it.</p>
         </div>
 
         <div class="card">
@@ -645,7 +645,7 @@
             const box = document.createElement('input');
             box.type = 'checkbox';
             box.checked = !person.hidden;
-            show.append(box, 'Show');
+            show.append(box, 'In filter');
             const remove = document.createElement('button');
             remove.className = 'btn btn-danger';
             remove.textContent = 'Remove';

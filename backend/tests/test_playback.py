@@ -52,6 +52,21 @@ def test_unusable_key_is_none(monkeypatch, key):
     assert playback.get_key() is None
 
 
+def test_thumbnail_links_stay_the_same_for_a_week(monkeypatch):
+    week = playback.THUMBNAIL_PERIOD
+    start = int(time.time()) // week * week
+
+    def at(seconds, prefix):
+        monkeypatch.setattr(playback.time, "time", lambda: start + seconds)
+        return playback.link(KEY, prefix, CLIP)
+
+    first = at(0, "t")
+    assert at(week - 1, "t") == first
+    assert playback.is_valid(KEY, first), "must outlive the last page that got it"
+    assert at(week, "t") != first
+    assert at(0, "v") != at(3600, "v")
+
+
 def test_links_verify_and_last_12_hours():
     uri = playback.link(KEY, "v", CLIP)
     exp = int(parse_qs(urlsplit(uri).query)["exp"][0])

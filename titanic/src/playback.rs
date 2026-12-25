@@ -5,7 +5,7 @@ use axum::{
     Json,
     body::Body,
     extract::{Path as UrlPath, Query, Request, State},
-    http::{HeaderMap, HeaderValue, header},
+    http::{HeaderValue, header},
     response::Response,
 };
 use hmac::{Hmac, KeyInit, Mac};
@@ -101,27 +101,6 @@ pub struct LinkQuery {
     sig: String,
     #[serde(default)]
     dl: Option<String>,
-}
-
-/// Accepts a Firebase login, or `Authorization: Signed {exp}:{sig}` from the VPS's
-/// unattended jobs, which have no user to log in as.
-pub async fn authorize(
-    state: &AppState,
-    headers: &HeaderMap,
-    url_path: &str,
-) -> Result<(), AppError> {
-    let signed = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok()?.strip_prefix("Signed "));
-    let Some(signed) = signed else {
-        state.auth.verify_token(headers).await?;
-        return Ok(());
-    };
-    let (exp, sig) = signed
-        .split_once(':')
-        .and_then(|(exp, sig)| Some((exp.parse().ok()?, sig)))
-        .ok_or_else(|| AppError::Forbidden("Malformed signature".into()))?;
-    verify(state, url_path, exp, sig)
 }
 
 fn verify(state: &AppState, url_path: &str, exp: i64, sig: &str) -> Result<(), AppError> {

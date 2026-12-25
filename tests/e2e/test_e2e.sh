@@ -235,6 +235,19 @@ status=$(code -X POST "$CADDY_URL/api/plays" -H "Content-Type: application/json"
     "folder": "E2ETestFolder", "device": "phone", "duration": 10, "watched": 5, "furthest": 9}')
 [ "$status" = "204" ] && pass "POST /api/plays → 204" || fail "POST /api/plays" "got $status"
 
+# A clip that turns up without a thumbnail gets one. Last, because it restarts the app.
+docker exec titanic_test_umbrel sh -c 'cd /downloads/Clips/E2ETestFolder &&
+    ffmpeg -v error -f lavfi -i testsrc=s=320x180:r=10:d=5 copied.mkv && touch -d "2020-01-01 00:00" copied.mkv'
+docker restart titanic_test_umbrel > /dev/null
+wait_for "$UMBREL_URL/health" "Umbrel (restarted)"
+for _ in $(seq 20); do
+    made=$(curl -sf "$UMBREL_URL/api/library" | python3 -c 'import json, sys
+print(next(c["thumbnail"] for c in json.load(sys.stdin)["clips"] if c["name"] == "copied.mkv"))')
+    [ "$made" = "True" ] && break
+    sleep 1
+done
+[ "$made" = "True" ] && pass "missing thumbnails are made" || fail "missing thumbnails" "none after 20s"
+
 # ── Summary ────────────────────────────────────────────────────────
 echo ""
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"

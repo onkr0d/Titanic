@@ -73,6 +73,8 @@ async fn serve(config: Config, sentry_guard: settings::SentryGuard) -> Result<()
         durations: Default::default(),
     });
 
+    tokio::spawn(titanic::thumbnails::keep_filled(state.clone()));
+
     let public_app = titanic::build_public_router(state.clone());
     let private_app = titanic::build_private_router(state);
 

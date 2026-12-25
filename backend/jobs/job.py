@@ -18,7 +18,7 @@ from requests_toolbelt import MultipartEncoder, MultipartEncoderMonitor
 
 import playback
 from fileutils import remove_quietly
-from jobs import metrics, thumbnail
+from jobs import metrics
 from jobs.shareable import _X265_PARAMS, build_shareable_copy, fits_target
 
 # Logging configuration note:
@@ -804,11 +804,9 @@ def _send_video_to_umbrel(compressed_file, job):
     file_handle = None
     try:
         file_handle = open(compressed_file, "rb")
-        fields = {}
-        jpeg = thumbnail.build_quietly(compressed_file)
-        if jpeg:
-            fields["thumbnail"] = ("thumbnail.jpg", jpeg, "image/jpeg")
-        fields["file"] = (os.path.basename(compressed_file), file_handle, "video/mp4")
+        fields = {
+            "file": (os.path.basename(compressed_file), file_handle, "video/mp4"),
+        }
 
         if folder:
             fields["folder"] = folder

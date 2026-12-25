@@ -29,12 +29,6 @@ def link(key, prefix, clip_path):
     return f"{quote(path)}?exp={exp}&sig={sign(key, path, exp)}"
 
 
-def auth_header(key, path):
-    """Lets unattended jobs call the Umbrel without a Firebase login."""
-    exp = int(time.time()) + 300
-    return {"Authorization": f"Signed {exp}:{sign(key, path, exp)}"}
-
-
 def is_valid(key, uri):
     """Whether a raw request URI carries a current signature for its own path."""
     raw_path, _, query = uri.partition("?")

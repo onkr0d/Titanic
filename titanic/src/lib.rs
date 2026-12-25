@@ -4,6 +4,7 @@ pub mod error;
 pub mod library;
 pub mod playback;
 pub mod settings;
+pub mod thumbnails;
 pub mod upload;
 
 use axum::{
@@ -11,9 +12,9 @@ use axum::{
     extract::{DefaultBodyLimit, Multipart, State},
     http::HeaderMap,
     response::Json,
-    routing::{get, post, put},
+    routing::{get, post},
 };
-use axum::extract::multipart::{Field, MultipartError};
+use axum::extract::multipart::MultipartError;
 use axum::http::{HeaderName, HeaderValue, Method};
 use tower_http::{cors::CorsLayer, limit::RequestBodyLimitLayer, trace::TraceLayer};
 
@@ -24,7 +25,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
-use tracing::{error, info};
+use tracing::info;
 
 use error::AppError;
 use upload::SpaceInfo;
@@ -42,7 +43,6 @@ struct UploadResponse {
     plex_path: String,
     /// Relative to the Clips directory, as in `/api/library`.
     path: String,
-    thumbnail: bool,
     folder: Option<String>,
 }
 
@@ -105,11 +105,6 @@ pub fn build_public_router(state: Arc<AppState>) -> Router<()> {
         .route("/api/space", get(space_check))
         .route("/api/folders", get(list_folders))
         .route("/api/library", get(library::list_clips))
-        .route(
-            "/api/thumbnail/{*path}",
-            put(library::put_thumbnail)
-                .layer(DefaultBodyLimit::max(library::MAX_THUMBNAIL_BYTES)),
-        )
         .route("/api/settings", get(settings::get_public_settings))
         .layer(SentryHttpLayer::default().enable_transaction());
 
@@ -162,19 +157,6 @@ impl Drop for TempUpload {
     }
 }
 
-/// Reads a small field. `None` if it's over `max`, with the rest read and discarded.
-async fn read_small_field(mut field: Field<'_>, max: usize) -> Result<Option<Vec<u8>>, AppError> {
-    let mut data = Vec::new();
-    let mut too_big = false;
-    while let Some(chunk) = field.chunk().await? {
-        too_big |= data.len() + chunk.len() > max;
-        if !too_big {
-            data.extend_from_slice(&chunk);
-        }
-    }
-    Ok((!too_big).then_some(data))
-}
-
 async fn upload_video(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -210,7 +192,6 @@ async fn upload_video(
     // Extract file and folder from multipart
     let mut filename: Option<String> = None;
     let mut folder: Option<String> = None;
-    let mut thumbnail: Option<Vec<u8>> = None;
     let mut field_found = false;
 
     info!("Starting multipart processing");
@@ -237,12 +218,6 @@ async fn upload_video(
                         Some(text.trim().to_string())
                     };
                     info!("Received folder parameter: {:?}", folder);
-                }
-            }
-            Some("thumbnail") => {
-                thumbnail = read_small_field(field, library::MAX_THUMBNAIL_BYTES).await?;
-                if thumbnail.is_none() {
-                    error!("Ignoring an oversized thumbnail");
                 }
             }
             Some(other) => {
@@ -285,10 +260,7 @@ async fn upload_video(
         .map(|p| p.to_string_lossy().into_owned())
         .map_err(|e| AppError::InternalError(format!("Saved outside the library: {e}")))?;
 
-    // The video is already saved, so a thumbnail problem must not fail the upload.
-    let stored = library::set_thumbnail(&state.data_dir, &path, thumbnail.as_deref())
-        .await
-        .inspect_err(|e| error!(path, "Saved a clip without its thumbnail: {e}"));
+    thumbnails::replace(&state, &path).await;
 
     info!("Successfully saved {} to {}", filename, plex_path);
 
@@ -297,7 +269,6 @@ async fn upload_video(
         filename,
         plex_path,
         path,
-        thumbnail: stored.is_ok() && thumbnail.is_some(),
         folder: folder.clone(),
     }))
 }

@@ -2,9 +2,8 @@
 
 use axum::{
     Json,
-    body::Bytes,
-    extract::{Path as UrlPath, State},
-    http::{HeaderMap, StatusCode},
+    extract::State,
+    http::HeaderMap,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -17,9 +16,7 @@ use std::time::UNIX_EPOCH;
 use tracing::error;
 
 use crate::error::AppError;
-use crate::{AppState, is_valid_video_file, playback};
-
-pub const MAX_THUMBNAIL_BYTES: usize = 2 * 1024 * 1024;
+use crate::{AppState, is_valid_video_file};
 
 #[derive(Debug, Serialize)]
 pub struct Clip {
@@ -53,18 +50,8 @@ pub async fn list_clips(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<LibraryResponse>, AppError> {
-    playback::authorize(&state, &headers, "/api/library").await?;
-
-    let scan_state = state.clone();
-    let scan = tokio::task::spawn_blocking(move || {
-        scan(
-            &scan_state.uploader.clips_dir(),
-            &thumbnails_dir(&scan_state.data_dir),
-            &scan_state.durations,
-        )
-    })
-    .await
-    .map_err(|e| AppError::InternalError(format!("Library scan crashed: {e}")))?;
+    state.auth.verify_token(&headers).await?;
+    let scan = scan_clips(&state).await?;
 
     // One bad entry must not hide the rest. Reported here because the scan's thread
     // doesn't have this request's Sentry hub.
@@ -76,9 +63,18 @@ pub async fn list_clips(
 }
 
 #[derive(Default)]
-struct Scan {
-    clips: Vec<Clip>,
+pub(crate) struct Scan {
+    pub(crate) clips: Vec<Clip>,
     problems: Vec<String>,
+}
+
+pub(crate) async fn scan_clips(state: &Arc<AppState>) -> Result<Scan, AppError> {
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || {
+        scan(&state.uploader.clips_dir(), &thumbnails_dir(&state.data_dir), &state.durations)
+    })
+    .await
+    .map_err(|e| AppError::InternalError(format!("Library scan crashed: {e}")))
 }
 
 fn scan(clips_dir: &Path, thumbnails_dir: &Path, durations: &DurationCache) -> Scan {
@@ -295,42 +291,14 @@ pub fn thumbnail_path(data_dir: &str, clip_path: &str) -> PathBuf {
     thumbnails_dir(data_dir).join(thumbnail_name(clip_path))
 }
 
-/// Stores a clip's thumbnail. `None` removes the one left by an earlier clip at this path.
-pub async fn set_thumbnail(
-    data_dir: &str,
-    clip_path: &str,
-    jpeg: Option<&[u8]>,
-) -> Result<(), AppError> {
+pub async fn set_thumbnail(data_dir: &str, clip_path: &str, jpeg: &[u8]) -> Result<(), AppError> {
     let failed = |e: io::Error| AppError::InternalError(format!("Failed to store thumbnail: {e}"));
     let target = thumbnail_path(data_dir, clip_path);
 
-    let Some(jpeg) = jpeg else {
-        return match tokio::fs::remove_file(&target).await {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(failed(e)),
-            _ => Ok(()),
-        };
-    };
-
-    if jpeg.len() > MAX_THUMBNAIL_BYTES || !jpeg.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        return Err(AppError::UploadError("Thumbnail must be a JPEG under 2 MB".into()));
-    }
     let temp = target.with_extension(format!("{}.part", uuid::Uuid::new_v4().simple()));
     tokio::fs::create_dir_all(thumbnails_dir(data_dir)).await.map_err(failed)?;
     tokio::fs::write(&temp, jpeg).await.map_err(failed)?;
     tokio::fs::rename(&temp, &target).await.map_err(failed)
-}
-
-/// `PUT /api/thumbnail/{path}` — for clips uploaded before thumbnails existed.
-pub async fn put_thumbnail(
-    State(state): State<Arc<AppState>>,
-    UrlPath(path): UrlPath<String>,
-    headers: HeaderMap,
-    jpeg: Bytes,
-) -> Result<StatusCode, AppError> {
-    playback::authorize(&state, &headers, &format!("/api/thumbnail/{path}")).await?;
-    resolve_clip(&state.uploader.clips_dir(), &path).await?;
-    set_thumbnail(&state.data_dir, &path, Some(&jpeg)).await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]

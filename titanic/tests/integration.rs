@@ -23,7 +23,7 @@ fn test_app() -> (Router<()>, tempfile::TempDir) {
 }
 
 /// `bypass_auth` mirrors `DEV_AUTH_BYPASS`.
-fn test_apps(bypass_auth: bool) -> (Router<()>, Router<()>, tempfile::TempDir) {
+fn test_state(bypass_auth: bool) -> (Arc<titanic::AppState>, tempfile::TempDir) {
     // Create temp dirs for media and data
     let tmp = tempfile::tempdir().unwrap();
     let media_dir = tmp.path().join("media");
@@ -55,6 +55,11 @@ fn test_apps(bypass_auth: bool) -> (Router<()>, Router<()>, tempfile::TempDir) {
         durations: Default::default(),
     });
 
+    (state, tmp)
+}
+
+fn test_apps(bypass_auth: bool) -> (Router<()>, Router<()>, tempfile::TempDir) {
+    let (state, tmp) = test_state(bypass_auth);
     let public = titanic::build_public_router(state.clone());
     let private = titanic::build_private_router(state);
 
@@ -422,21 +427,21 @@ const JPEG: &[u8] = b"\xFF\xD8\xFF\xE0 not really a picture";
 #[tokio::test]
 async fn upload_appears_in_the_library_and_plays() {
     let (app, tmp) = public_app();
+    let path = "RV There Yet?/100% it's #1.mp4";
+    let data_dir = tmp.path().join("data");
+    titanic::library::set_thumbnail(data_dir.to_str().unwrap(), path, JPEG).await.unwrap();
 
     let uploaded = send(
         &app,
         upload_request(&[
             ("folder", None, b"RV There Yet?"),
-            ("thumbnail", Some("t.jpg"), JPEG),
             ("file", Some("100% it's #1.mp4"), b"0123456789"),
         ]),
     )
     .await;
     assert_eq!(uploaded.status, StatusCode::OK);
     let uploaded = uploaded.json();
-    let path = "RV There Yet?/100% it's #1.mp4";
     assert_eq!(uploaded["path"], path);
-    assert_eq!(uploaded["thumbnail"], true);
 
     let library = get_uri(&app, "/api/library").await.json();
     let clip = &library["clips"][0];
@@ -445,7 +450,7 @@ async fn upload_appears_in_the_library_and_plays() {
     assert_eq!(clip["name"], "100% it's #1.mp4");
     assert_eq!(clip["folder"], "RV There Yet?");
     assert_eq!(clip["size"], 10);
-    assert_eq!(clip["thumbnail"], true);
+    assert_eq!(clip["thumbnail"], false, "an earlier clip's thumbnail must not stay");
 
     let video = get_uri(&app, &link(&format!("/v/{path}"))).await;
     assert_eq!(video.status, StatusCode::OK);
@@ -453,10 +458,6 @@ async fn upload_appears_in_the_library_and_plays() {
     assert_eq!(video.headers[header::ACCEPT_RANGES], "bytes");
     assert!(!video.headers.contains_key(header::CONTENT_DISPOSITION));
     assert_eq!(video.body, b"0123456789");
-
-    let thumbnail = get_uri(&app, &link(&format!("/t/{path}"))).await;
-    assert_eq!(thumbnail.headers[header::CONTENT_TYPE], "image/jpeg");
-    assert_eq!(thumbnail.body, JPEG);
 
     let left: Vec<_> = std::fs::read_dir(tmp.path().join("media/Clips/RV There Yet?"))
         .unwrap()
@@ -510,47 +511,6 @@ async fn only_valid_links_play() {
 }
 
 #[tokio::test]
-async fn a_bad_thumbnail_does_not_fail_the_upload() {
-    let oversized = [JPEG, &vec![0; titanic::library::MAX_THUMBNAIL_BYTES]].concat();
-
-    for thumbnail in [&b"not a jpeg"[..], &oversized] {
-        let (app, _tmp) = public_app();
-        let reply = send(
-            &app,
-            upload_request(&[("thumbnail", Some("t.jpg"), thumbnail), ("file", Some("a.mp4"), b"x")]),
-        )
-        .await;
-        assert_eq!(reply.status, StatusCode::OK);
-        assert_eq!(reply.json()["thumbnail"], false);
-        let library = get_uri(&app, "/api/library").await.json();
-        assert_eq!(library["clips"][0]["path"], "a.mp4");
-        assert_eq!(library["clips"][0]["thumbnail"], false);
-    }
-}
-
-#[tokio::test]
-async fn thumbnails_can_be_added_later() {
-    let (app, _tmp) = public_app();
-    send(&app, upload_request(&[("file", Some("a b.mp4"), b"x")])).await;
-    let put = |uri: &str, body: Vec<u8>| Request::put(uri).body(Body::from(body)).unwrap();
-
-    let too_big = vec![0xFF; titanic::library::MAX_THUMBNAIL_BYTES + 1];
-    for (uri, body, expected) in [
-        ("/api/thumbnail/gone.mp4", JPEG.to_vec(), StatusCode::NOT_FOUND),
-        ("/api/thumbnail/a%20b.mp4", b"nope".to_vec(), StatusCode::BAD_REQUEST),
-        ("/api/thumbnail/a%20b.mp4", too_big, StatusCode::PAYLOAD_TOO_LARGE),
-        ("/api/thumbnail/a%20b.mp4", JPEG.to_vec(), StatusCode::NO_CONTENT),
-    ] {
-        assert_eq!(send(&app, put(uri, body)).await.status, expected, "{uri}");
-    }
-    assert_eq!(get_uri(&app, &link("/t/a b.mp4")).await.body, JPEG);
-
-    let (locked, _private, _tmp) = test_apps(false);
-    let reply = send(&locked, put("/api/thumbnail/a.mp4", JPEG.to_vec())).await;
-    assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
-}
-
-#[tokio::test]
 async fn playback_key_is_only_on_the_private_listener() {
     let (public, private, _tmp) = test_apps(true);
 
@@ -559,32 +519,43 @@ async fn playback_key_is_only_on_the_private_listener() {
 }
 
 #[tokio::test]
-async fn the_vps_can_sign_its_own_requests() {
-    let (app, _private, tmp) = test_apps(false);
-    std::fs::create_dir_all(tmp.path().join("media/Clips")).unwrap();
-    std::fs::write(tmp.path().join("media/Clips/a b.mp4"), b"x").unwrap();
-    let key = titanic::playback::PlaybackKey::new(&PLAYBACK_KEY).unwrap();
-    let signed = |path: &str, expires_in: i64| {
-        let exp = chrono::Utc::now().timestamp() + expires_in;
-        format!("Signed {exp}:{}", key.sign(path, exp))
-    };
-    let put = "/api/thumbnail/a b.mp4";
+async fn missing_thumbnails_are_made_without_retrying_broken_clips_forever() {
+    use std::sync::Mutex;
+    use titanic::thumbnails::{Failures, fill};
 
-    for (method, uri, auth, expected) in [
-        (Method::GET, "/api/library", signed("/api/library", 60), StatusCode::OK),
-        (Method::PUT, "/api/thumbnail/a%20b.mp4", signed(put, 60), StatusCode::NO_CONTENT),
-        (Method::GET, "/api/library", signed("/api/library", -60), StatusCode::FORBIDDEN),
-        // A link for viewing a thumbnail must not allow replacing it.
-        (Method::PUT, "/api/thumbnail/a%20b.mp4", signed("/t/a b.mp4", 60), StatusCode::FORBIDDEN),
-        (Method::GET, "/api/library", "Signed nonsense".into(), StatusCode::FORBIDDEN),
-        (Method::GET, "/api/space", signed("/api/space", 60), StatusCode::UNAUTHORIZED),
-    ] {
-        let request = Request::builder()
-            .method(method)
-            .uri(uri)
-            .header(header::AUTHORIZATION, auth)
-            .body(Body::from(JPEG))
-            .unwrap();
-        assert_eq!(send(&app, request).await.status, expected, "{uri}");
+    let (state, _tmp) = test_state(true);
+    let app = titanic::build_public_router(state.clone());
+    let clips = state.uploader.clips_dir();
+    std::fs::create_dir_all(clips.join("Games")).unwrap();
+    let settled = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    for name in ["Games/a.mkv", "broken.mp4", "still copying.mp4"] {
+        let file = std::fs::File::create(clips.join(name)).unwrap();
+        if name != "still copying.mp4" {
+            file.set_modified(settled).unwrap();
+        }
     }
+
+    let asked = Mutex::new(Vec::new());
+    let make = async |clip: std::path::PathBuf| {
+        let name = clip.strip_prefix(&clips).unwrap().to_str().unwrap().to_string();
+        asked.lock().unwrap().push(name.clone());
+        if name == "broken.mp4" { Err("no".to_string()) } else { Ok(JPEG.to_vec()) }
+    };
+    let mut failures = Failures::default();
+    for _ in 0..5 {
+        fill(&state, &mut failures, &make).await;
+    }
+
+    let mut asked_for = asked.lock().unwrap().clone();
+    asked_for.sort();
+    assert_eq!(asked_for, ["Games/a.mkv", "broken.mp4", "broken.mp4", "broken.mp4"]);
+    let thumbnail = get_uri(&app, &link("/t/Games/a.mkv")).await;
+    assert_eq!(thumbnail.headers[header::CONTENT_TYPE], "image/jpeg");
+    assert_eq!(thumbnail.body, JPEG);
+
+    // A replaced file is worth another try.
+    let file = std::fs::File::create(clips.join("broken.mp4")).unwrap();
+    file.set_modified(settled + std::time::Duration::from_secs(1)).unwrap();
+    fill(&state, &mut failures, &make).await;
+    assert_eq!(asked.lock().unwrap().len(), 5);
 }

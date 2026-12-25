@@ -36,6 +36,7 @@ FROM alpine:latest AS runtime
 # Install runtime dependencies
 RUN apk upgrade --no-cache && apk add --no-cache \
     ca-certificates \
+    ffmpeg \
     openssl
 
 # Create a non-root user

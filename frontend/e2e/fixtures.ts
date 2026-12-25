@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { test as base, type Page, type Route } from '@playwright/test';
+import { test as base, type Locator, type Page, type Route } from '@playwright/test';
 import type { PlayReport } from '../src/utils/api';
 import type { ApiClip } from '../src/utils/clips';
 
@@ -150,4 +150,15 @@ export const test = base.extend<{ backend: Backend }>({
         base.expect(backend.sentry.filter((envelope) => envelope.includes('abc123')), 'link signatures sent to Sentry').toEqual([]);
     }, { auto: true }],
 });
+
+export const dropdown = (within: Page | Locator, name: string) => within.getByRole('combobox', { name, exact: true });
+
+export async function pick(within: Page | Locator, name: string, option: string) {
+    await dropdown(within, name).click();
+    await within.getByRole('option', { name: option, exact: true }).click();
+}
+
+/** The hidden options are in the dropdown's text too, so this reads only what shows. */
+export const shows = (box: Locator, text: string) => base.expect(box).toHaveText(text, { useInnerText: true });
+
 export { expect } from '@playwright/test';

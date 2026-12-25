@@ -1,6 +1,6 @@
 import { useDeferredValue, useId, useLayoutEffect, useMemo, useRef } from 'react';
 import { CloudOff, Play, Search, X } from 'lucide-react';
-import { cx, Key, KeyLink, Select } from 'extruded/react';
+import { cx, Key, KeyLink, Listbox } from 'extruded/react';
 import type { LibraryState } from '../../hooks/use-library';
 import { clock, fileSize, foldersOf, groupByDate, isInFolder, spoken, when, type Clip } from '../../utils/clips';
 import { LINK, SELECT } from './classes';
@@ -128,16 +128,11 @@ export function Library({ library, filters, onFilters }: {
                             </button>
                         )}
                     </div>
-                    <Select aria-label="Folder" value={filters.folder} onChange={(e) => set({ folder: e.target.value })}
-                        className={cx(SELECT, 'min-w-0 shrink max-sm:flex-1 sm:max-w-56')}>
-                        <option value="">All folders</option>
-                        {folders.map((f) => <option key={f} value={f}>{f.replace(/\//g, ' / ')}</option>)}
-                    </Select>
-                    <Select aria-label="Sort by" value={filters.sort} onChange={(e) => set({ sort: e.target.value as Filters['sort'] })} className={SELECT}>
-                        <option value="newest">Newest</option>
-                        <option value="longest">Longest</option>
-                        <option value="name">Name</option>
-                    </Select>
+                    <Listbox label="Folder" value={filters.folder} onChange={(folder) => set({ folder })}
+                        className={cx(SELECT, 'min-w-0 shrink max-sm:flex-1 sm:max-w-56')}
+                        options={[{ value: '', label: 'All folders' }, ...folders.map((f) => ({ value: f, label: f.replace(/\//g, ' / ') }))]} />
+                    <Listbox<Filters['sort']> label="Sort by" value={filters.sort} onChange={(sort) => set({ sort })} className={SELECT}
+                        options={[{ value: 'newest', label: 'Newest' }, { value: 'longest', label: 'Longest' }, { value: 'name', label: 'Name' }]} />
                 </search>
             )}
 

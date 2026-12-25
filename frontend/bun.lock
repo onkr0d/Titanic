@@ -11,7 +11,7 @@
         "@tailwindcss/vite": "^4.3.5",
         "axios": "^1.22.0",
         "caniuse-lite": "^1.0.30001833",
-        "extruded": "github:onkr0d/extruded#v0.2.1",
+        "extruded": "github:onkr0d/extruded#v0.3.0",
         "firebase": "^13.5.0",
         "lucide-react": "^1.91.0",
         "mp4box": "^2.6.0",
@@ -580,7 +580,7 @@
 
     "esutils": ["esutils@2.0.3", "", {}, "sha512-kVscqXk4OCp68SZ0dkgEKVi6/8ij300KBWTJq32P/dYeWTSwK41WyTxalN1eRmA5Z9UU/LX9D7FWSmV9SAYx6g=="],
 
-    "extruded": ["extruded@github:onkr0d/extruded#feb088f", { "peerDependencies": { "react": "^18.0.0 || ^19.0.0", "tailwindcss": "^4.0.0" }, "optionalPeers": ["react"] }, "onkr0d-extruded-feb088f", "sha512-vCje1/wm+Y+S+mCbG2fDQrh0NQshqwEBfJF1JbZ8UpAzBJa8rC9lqPNyd6D5Br17pri4IbP2eqLYw0W0dPxVIA=="],
+    "extruded": ["extruded@github:onkr0d/extruded#5025fc2", { "peerDependencies": { "react": "^18.0.0 || ^19.0.0", "tailwindcss": "^4.0.0" }, "optionalPeers": ["react"] }, "onkr0d-extruded-5025fc2", "sha512-3ft+GzGjx0FszJ7ubDe66AlBpJrXlVGYCVQ6GgXoUCHuseJiZiSlnFqTTQMdhnGmRAgU/PTcs8KbiO1lCMCXFg=="],
 
     "fast-deep-equal": ["fast-deep-equal@3.1.3", "", {}, "sha512-f3qQ9oQy9j2AhBe/H9VC91wLmKBCCU/gDOnKNAYG5hswO7BLKj09Hc5HYNz9cGI++xlpDCIgDaitVs03ATR84Q=="],
 

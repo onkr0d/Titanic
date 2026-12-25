@@ -19,7 +19,7 @@
     "@tailwindcss/vite": "^4.3.5",
     "axios": "^1.22.0",
     "caniuse-lite": "^1.0.30001833",
-    "extruded": "github:onkr0d/extruded#v0.2.1",
+    "extruded": "github:onkr0d/extruded#v0.3.0",
     "firebase": "^13.5.0",
     "lucide-react": "^1.91.0",
     "mp4box": "^2.6.0",

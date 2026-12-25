@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ClipboardEvent } from 'react';
 import { Check, CircleAlert, Film, UploadCloud, X } from 'lucide-react';
-import { cx, Key, KeyLink, Panel, Select } from 'extruded/react';
+import { cx, Key, KeyLink, Listbox, Panel } from 'extruded/react';
 import { report } from '../sentry';
 import { getAppConfig, getFolders, uploadVideo } from '../utils/api';
 import { clock, fileSize } from '../utils/clips';
@@ -83,25 +83,26 @@ function Row({ it, folders, defaultFolder, foldersFailed, set, remove, retry, ap
                             <div>
                                 <label className="block text-sm font-semibold text-neutral-400">
                                     Folder
-                                    <Select value={it.folder} onChange={(e) => set({ folder: e.target.value })} className={cx(SELECT, 'mt-1.5 flex w-full')}>
-                                        {choices.map((f) => <option key={f} value={f}>{f === defaultFolder ? `${f} (suggested)` : f}</option>)}
-                                    </Select>
+                                    <Listbox label="Folder" value={it.folder} onChange={(folder) => set({ folder })} className={cx(SELECT, 'mt-1.5 flex w-full')}
+                                        options={choices.map((f) => ({ value: f, label: f === defaultFolder ? `${f} (suggested)` : f }))} />
                                 </label>
                                 {foldersFailed && <p className="mt-2 text-sm text-warn">Couldn't load the other folders.</p>}
                             </div>
                             <div>
                                 <label className="block text-sm font-semibold text-neutral-400">
                                     Small copy for sharing
-                                    <Select
-                                        value={it.custom ? 'custom' : cap ?? ''} disabled={!smart} className={cx(SELECT, 'mt-1.5 flex w-full')}
-                                        onChange={(e) => e.target.value === 'custom'
+                                    <Listbox<number | 'custom'>
+                                        label="Small copy for sharing"
+                                        value={it.custom ? 'custom' : cap ?? 0} disabled={!smart} className={cx(SELECT, 'mt-1.5 flex w-full')}
+                                        onChange={(v) => v === 'custom'
                                             ? set({ custom: true, cap: cap ?? 100 })
-                                            : set({ custom: false, cap: +e.target.value || null, keepFull: true })}
-                                    >
-                                        <option value="">None</option>
-                                        {DISCORD_TIERS.map((t) => <option key={t.mb} value={t.mb}>{t.label}, Discord {t.note === 'Free' ? 'free' : t.note}</option>)}
-                                        <option value="custom">Custom size</option>
-                                    </Select>
+                                            : set({ custom: false, cap: v || null, keepFull: true })}
+                                        options={[
+                                            { value: 0, label: 'None' },
+                                            ...DISCORD_TIERS.map((t) => ({ value: t.mb, label: `${t.label}, Discord ${t.note === 'Free' ? 'free' : t.note}` })),
+                                            { value: 'custom', label: 'Custom size' },
+                                        ]}
+                                    />
                                 </label>
                                 {smart && it.custom && (
                                     <label className="mt-3 flex items-center justify-between gap-3 text-sm font-semibold text-neutral-400">

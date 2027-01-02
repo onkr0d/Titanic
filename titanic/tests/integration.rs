@@ -467,6 +467,22 @@ async fn upload_appears_in_the_library_and_plays() {
 }
 
 #[tokio::test]
+async fn the_listing_is_compressed_but_clips_are_not() {
+    let (app, tmp) = public_app();
+    std::fs::create_dir_all(tmp.path().join("media/Clips")).unwrap();
+    std::fs::write(tmp.path().join("media/Clips/a.mp4"), [b'0'; 1000]).unwrap();
+
+    let gzipped = async |uri: &str| {
+        let request = Request::get(uri).header(header::ACCEPT_ENCODING, "gzip");
+        let reply = send(&app, request.body(Body::empty()).unwrap()).await;
+        assert_eq!(reply.status, StatusCode::OK);
+        reply.headers.get(header::CONTENT_ENCODING).is_some_and(|encoding| encoding == "gzip")
+    };
+    assert!(gzipped("/api/library").await);
+    assert!(!gzipped(&link("/v/a.mp4")).await);
+}
+
+#[tokio::test]
 async fn clips_can_be_seeked_and_downloaded() {
     let (app, tmp) = public_app();
     std::fs::create_dir_all(tmp.path().join("media/Clips")).unwrap();

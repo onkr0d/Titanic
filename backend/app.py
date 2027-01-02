@@ -17,8 +17,10 @@ from quart.formparser import FormDataParser
 from quart.wrappers import Request
 from quart_cors import cors
 from redis import Redis
+from requests.adapters import HTTPAdapter
 from rq import Queue, Retry
 from sentry_sdk.integrations.quart import QuartIntegration
+from urllib3.util import Retry as HTTPRetry
 from werkzeug.exceptions import RequestTimeout
 
 import playback
@@ -631,6 +633,11 @@ async def upload_video():
         return jsonify({"error": f"Unexpected error: {str(e)}"}), 500
 
 
+_umbrel = requests.Session()
+# A kept connection may have died since its last use, as when the Umbrel app updates.
+_umbrel.mount("http://", HTTPAdapter(max_retries=HTTPRetry(total=1, connect=0)))
+
+
 async def _umbrel_send(method, path, timeout, **kwargs):
     """Call the Umbrel as the current user, returning the response.
 
@@ -641,7 +648,7 @@ async def _umbrel_send(method, path, timeout, **kwargs):
     headers = {"Authorization": request.headers.get("Authorization")}
 
     def send():
-        response = requests.request(method, base + path, headers=headers, timeout=timeout, **kwargs)
+        response = _umbrel.request(method, base + path, headers=headers, timeout=timeout, **kwargs)
         response.raise_for_status()
         return response
 

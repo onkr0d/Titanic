@@ -167,7 +167,7 @@ def test_library_failures_are_reported(client, monkeypatch, caplog):
     def down(*args, **kwargs):
         raise requests.exceptions.ConnectionError("umbrel is down")
 
-    monkeypatch.setattr(requests, "request", down)
+    monkeypatch.setattr(client.app._umbrel, "request", down)
     with caplog.at_level(logging.ERROR):
         assert client("GET", "/api/library")[0] == 502
     assert "umbrel is down" in caplog.text
@@ -181,7 +181,7 @@ def test_slow_umbrel_does_not_hold_up_playback(client, monkeypatch):
         time.sleep(1)
         raise requests.exceptions.Timeout
 
-    monkeypatch.setattr(requests, "request", slow)
+    monkeypatch.setattr(client.app._umbrel, "request", slow)
     uri = playback.link(KEY, "v", "a.mp4")
 
     async def go():

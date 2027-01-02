@@ -30,7 +30,7 @@ def change(monkeypatch):
 
         user = {"email": email, "email_verified": True}
         monkeypatch.setattr(app, "auth", SimpleNamespace(verify_id_token=lambda token: user))
-        monkeypatch.setattr(app.requests, "request", request)
+        monkeypatch.setattr(app._umbrel, "request", request)
 
         async def go():
             headers = {"Authorization": "Bearer mine", "X-Firebase-AppCheck": "x"}

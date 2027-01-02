@@ -17,7 +17,7 @@ use axum::{
 };
 use axum::extract::multipart::MultipartError;
 use axum::http::{HeaderName, HeaderValue, Method};
-use tower_http::{cors::CorsLayer, limit::RequestBodyLimitLayer, trace::TraceLayer};
+use tower_http::{compression::CompressionLayer, cors::CorsLayer, limit::RequestBodyLimitLayer, trace::TraceLayer};
 
 use serde::{Deserialize, Serialize};
 use sentry::Hub;
@@ -106,7 +106,7 @@ pub fn build_public_router(state: Arc<AppState>) -> Router<()> {
         .route("/api/upload", post(upload_video))
         .route("/api/space", get(space_check))
         .route("/api/folders", get(list_folders))
-        .route("/api/library", get(library::list_clips))
+        .route("/api/library", get(library::list_clips).layer(CompressionLayer::new()))
         .route(
             "/api/uploader",
             put(uploaders::assign).layer(DefaultBodyLimit::max(SETTINGS_BODY_LIMIT)),
